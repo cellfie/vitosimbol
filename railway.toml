@@ -1,0 +1,30 @@
+# -----------------------------------------------------------------------------
+# API (Express + Prisma + MySQL) en Railway.
+# Dominio sugerido: api.vitosimbol.site
+#
+# Variables de entorno obligatorias en Railway (ver .env.example, sección Producción):
+#   NODE_ENV=production
+#   DATABASE_URL=${{MySQL.MYSQL_URL}}   (referencia al servicio MySQL de Railway)
+#   WEB_ORIGIN=https://vitosimbol.site,https://www.vitosimbol.site
+#   SESSION_TTL_HOURS=12
+#   BUSINESS_TIMEZONE=America/Argentina/Tucuman
+#   BUSINESS_CURRENCY=ARS
+#   ADMIN_NAME, ADMIN_USERNAME, ADMIN_PASSWORD  (primer admin; borrar después del primer deploy)
+#   (Railway inyecta PORT automáticamente.)
+#
+# Base nueva: no hace falta correr nada a mano. Cada arranque ejecuta
+#   prisma migrate deploy -> seed idempotente (crea datos iniciales y el primer admin
+#   si aún no existe) -> servidor.
+# -----------------------------------------------------------------------------
+
+# Se usa el constructor por defecto de Railway (Railpack/Nixpacks): los comandos de build y
+# arranque son explícitos, así que funciona igual con cualquiera de los dos.
+[build]
+buildCommand = "pnpm install --frozen-lockfile --prod=false && pnpm --filter @cabana/shared run build && pnpm --filter @cabana/api run db:generate && pnpm --filter @cabana/api run build"
+
+[deploy]
+startCommand = "pnpm --filter @cabana/api run start:prod"
+healthcheckPath = "/api/health"
+healthcheckTimeout = 120
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 5

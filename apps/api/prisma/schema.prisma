@@ -1,0 +1,982 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+/// Marca comercial del negocio (Cabaña El Símbol / Vito).
+model Brand {
+  id        String   @id @db.Char(36)
+  code      String   @unique @db.VarChar(32)
+  name      String   @db.VarChar(120)
+  tagline   String?  @db.VarChar(120)
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  categories Category[]
+  products   Product[]
+
+  @@map("brands")
+}
+
+model Unit {
+  id            String   @id @db.Char(36)
+  code          String   @unique @db.VarChar(32)
+  name          String   @db.VarChar(80)
+  symbol        String   @db.VarChar(16)
+  allowsDecimal Boolean  @default(true) @map("allows_decimal")
+  isActive      Boolean  @default(true) @map("is_active")
+  sortOrder     Int      @default(0) @map("sort_order")
+  createdAt     DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  products Product[]
+
+  @@map("units")
+}
+
+model Category {
+  id        String   @id @db.Char(36)
+  brandId   String   @map("brand_id") @db.Char(36)
+  parentId  String?  @map("parent_id") @db.Char(36)
+  name      String   @db.VarChar(120)
+  slug      String   @db.VarChar(140)
+  isActive  Boolean  @default(true) @map("is_active")
+  sortOrder Int      @default(0) @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  brand    Brand      @relation(fields: [brandId], references: [id])
+  parent   Category?  @relation("CategoryTree", fields: [parentId], references: [id])
+  children Category[] @relation("CategoryTree")
+  products Product[]
+
+  @@unique([brandId, slug])
+  @@index([brandId, parentId])
+  @@map("categories")
+}
+
+model Product {
+  id           String   @id @db.Char(36)
+  brandId      String   @map("brand_id") @db.Char(36)
+  categoryId   String?  @map("category_id") @db.Char(36)
+  baseUnitId   String   @map("base_unit_id") @db.Char(36)
+  name         String   @db.VarChar(160)
+  description  String?  @db.VarChar(1000)
+  sku          String?  @unique @db.VarChar(64)
+  barcode      String?  @unique @db.VarChar(64)
+  costPrice    Decimal  @map("cost_price") @db.Decimal(14, 2)
+  /// Precio de venta por unidad base (p.ej. por kg).
+  salePrice    Decimal  @map("sale_price") @db.Decimal(14, 2)
+  /// Precio de venta por unidad intacta / cuarta (solo dualMode).
+  unitSalePrice Decimal? @map("unit_sale_price") @db.Decimal(14, 2)
+  minStock     Decimal  @default(0) @map("min_stock") @db.Decimal(14, 4)
+  /// Productos tipo fiambre: unidades intactas + kg abiertos.
+  dualMode     Boolean  @default(false) @map("dual_mode")
+  /// Peso de una unidad intacta en unidad base (p.ej. kg). Requerido si dualMode.
+  unitWeight   Decimal? @map("unit_weight") @db.Decimal(14, 4)
+  trackExpiry  Boolean  @default(false) @map("track_expiry")
+  isActive     Boolean  @default(true) @map("is_active")
+  imageUrl     String?  @map("image_url") @db.VarChar(500)
+  createdAt    DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  brand         Brand                 @relation(fields: [brandId], references: [id])
+  category      Category?             @relation(fields: [categoryId], references: [id])
+  baseUnit      Unit                  @relation(fields: [baseUnitId], references: [id])
+  priceHistory  ProductPriceHistory[]
+  inventoryBalance InventoryBalance?
+  inventoryMovements InventoryMovement[]
+  inventoryLots InventoryLot[]
+  sandwichRecipe SandwichRecipe?
+  recipeIngredients SandwichRecipeItem[] @relation("RecipeIngredient")
+  saleSnapshotIngredients SandwichSaleSnapshotItem[] @relation("SaleSnapshotIngredient")
+  saleItems SaleItem[]
+  saleItemModifiers SaleItemModifier[] @relation("SaleItemModifierIngredient")
+  purchaseItems PurchaseItem[]
+  orderItems    OrderItem[]
+
+  @@index([brandId, isActive])
+  @@index([categoryId])
+  @@index([name])
+  @@map("products")
+}
+
+/// Receta de sándwich vinculada a un producto vendible.
+model SandwichRecipe {
+  id                   String   @id @db.Char(36)
+  productId            String   @unique @map("product_id") @db.Char(36)
+  name                 String   @db.VarChar(160)
+  description          String?  @db.VarChar(1000)
+  /// Margen objetivo sobre precio de venta (0–99.99). Precio sugerido = costo / (1 - margen/100).
+  targetMarginPercent  Decimal  @map("target_margin_percent") @db.Decimal(5, 2)
+  /// Costos adicionales (pan extra, salsas, envases, merma prevista).
+  extraCost            Decimal  @default(0) @map("extra_cost") @db.Decimal(14, 2)
+  suggestedPrice       Decimal  @map("suggested_price") @db.Decimal(14, 2)
+  finalPrice           Decimal  @map("final_price") @db.Decimal(14, 2)
+  isActive             Boolean  @default(true) @map("is_active")
+  createdAt            DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt            DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  product     Product                 @relation(fields: [productId], references: [id], onDelete: Cascade)
+  items       SandwichRecipeItem[]
+  saleSnapshots SandwichSaleSnapshot[]
+
+  @@index([isActive, name])
+  @@map("sandwich_recipes")
+}
+
+model SandwichRecipeItem {
+  id           String   @id @db.Char(36)
+  recipeId     String   @map("recipe_id") @db.Char(36)
+  ingredientId String   @map("ingredient_id") @db.Char(36)
+  quantity     Decimal  @db.Decimal(14, 4)
+  sortOrder    Int      @default(0) @map("sort_order")
+  /// pan | fiambre | queso | verdura | salsa | extra
+  layerLabel   String   @default("extra") @map("layer_label") @db.VarChar(32)
+  isOptional   Boolean  @default(false) @map("is_optional")
+  createdAt    DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  recipe     SandwichRecipe @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+  ingredient Product        @relation("RecipeIngredient", fields: [ingredientId], references: [id])
+
+  @@unique([recipeId, ingredientId])
+  @@index([ingredientId])
+  @@map("sandwich_recipe_items")
+}
+
+/// Snapshot histórico de consumo en venta.
+model SandwichSaleSnapshot {
+  id            String   @id @db.Char(36)
+  recipeId      String?  @map("recipe_id") @db.Char(36)
+  recipeName    String   @map("recipe_name") @db.VarChar(160)
+  /// MADE_TO_ORDER
+  mode          String   @db.VarChar(32)
+  quantity      Decimal  @db.Decimal(14, 4)
+  unitCost      Decimal  @map("unit_cost") @db.Decimal(14, 4)
+  salePrice     Decimal  @map("sale_price") @db.Decimal(14, 2)
+  referenceType String?  @map("reference_type") @db.VarChar(64)
+  referenceId   String?  @map("reference_id") @db.Char(36)
+  createdById   String?  @map("created_by_id") @db.Char(36)
+  createdAt     DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  recipe SandwichRecipe?           @relation(fields: [recipeId], references: [id], onDelete: SetNull)
+  items  SandwichSaleSnapshotItem[]
+
+  @@index([recipeId, createdAt])
+  @@index([referenceType, referenceId])
+  @@map("sandwich_sale_snapshots")
+}
+
+model SandwichSaleSnapshotItem {
+  id           String  @id @db.Char(36)
+  snapshotId   String  @map("snapshot_id") @db.Char(36)
+  ingredientId String? @map("ingredient_id") @db.Char(36)
+  ingredientName String @map("ingredient_name") @db.VarChar(160)
+  /// RECIPE | EXTRA
+  source       String  @default("RECIPE") @db.VarChar(16)
+  quantityUsed Decimal @map("quantity_used") @db.Decimal(14, 4)
+  unitCost     Decimal @map("unit_cost") @db.Decimal(14, 4)
+  lineCost     Decimal @map("line_cost") @db.Decimal(14, 2)
+
+  snapshot   SandwichSaleSnapshot @relation(fields: [snapshotId], references: [id], onDelete: Cascade)
+  ingredient Product?             @relation("SaleSnapshotIngredient", fields: [ingredientId], references: [id], onDelete: SetNull)
+
+  @@index([snapshotId])
+  @@map("sandwich_sale_snapshot_items")
+}
+
+/// Stock actual valorizado a costo promedio ponderado.
+model InventoryBalance {
+  id          String   @id @db.Char(36)
+  productId   String   @unique @map("product_id") @db.Char(36)
+  /// Kg abiertos (o stock total si el producto no es dualMode).
+  quantity    Decimal  @default(0) @db.Decimal(14, 4)
+  /// Unidades intactas (solo dualMode).
+  intactUnits Decimal  @default(0) @map("intact_units") @db.Decimal(14, 4)
+  avgUnitCost Decimal  @default(0) @map("avg_unit_cost") @db.Decimal(14, 4)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+  createdAt   DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@map("inventory_balances")
+}
+
+model InventoryMovement {
+  id              String   @id @db.Char(36)
+  productId       String   @map("product_id") @db.Char(36)
+  /// PURCHASE_IN | SALE_OUT | SANDWICH_CONSUME | PRODUCTION_IN | PRODUCTION_OUT | RETURN_IN | RETURN_OUT | ADJUSTMENT | WASTE | EXPIRY | OPENING | UNIT_OPEN | UNIT_CLOSE
+  type            String   @db.VarChar(32)
+  /// Positivo = entrada, negativo = salida (unidad base del producto).
+  quantityChange  Decimal  @map("quantity_change") @db.Decimal(14, 4)
+  unitCost        Decimal  @map("unit_cost") @db.Decimal(14, 4)
+  balanceAfter    Decimal  @map("balance_after") @db.Decimal(14, 4)
+  avgCostAfter    Decimal  @map("avg_cost_after") @db.Decimal(14, 4)
+  reason          String   @db.VarChar(255)
+  referenceType   String?  @map("reference_type") @db.VarChar(64)
+  referenceId     String?  @map("reference_id") @db.Char(36)
+  expiresAt       DateTime? @map("expires_at") @db.DateTime(3)
+  allowNegative   Boolean  @default(false) @map("allow_negative")
+  createdById     String?  @map("created_by_id") @db.Char(36)
+  createdAt       DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  lots    InventoryLot[]
+
+  @@index([productId, createdAt])
+  @@index([type, createdAt])
+  @@index([referenceType, referenceId])
+  @@map("inventory_movements")
+}
+
+/// Lotes / vencimientos asociados a entradas de stock.
+model InventoryLot {
+  id          String    @id @db.Char(36)
+  productId   String    @map("product_id") @db.Char(36)
+  movementId  String?   @map("movement_id") @db.Char(36)
+  quantity    Decimal   @db.Decimal(14, 4)
+  remaining   Decimal   @db.Decimal(14, 4)
+  expiresAt   DateTime? @map("expires_at") @db.DateTime(3)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+
+  product  Product            @relation(fields: [productId], references: [id], onDelete: Cascade)
+  movement InventoryMovement? @relation(fields: [movementId], references: [id], onDelete: SetNull)
+
+  @@index([productId, expiresAt])
+  @@index([expiresAt])
+  @@map("inventory_lots")
+}
+
+model PaymentMethod {
+  id                   String   @id @db.Char(36)
+  code                 String   @unique @db.VarChar(32)
+  name                 String   @db.VarChar(80)
+  isCash               Boolean  @default(false) @map("is_cash")
+  /// Si true, el pago digital queda PENDING hasta confirmación manual del cajero.
+  requiresConfirmation Boolean  @default(false) @map("requires_confirmation")
+  isActive             Boolean  @default(true) @map("is_active")
+  sortOrder            Int      @default(0) @map("sort_order")
+  createdAt            DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt            DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  payments SalePayment[]
+
+  @@map("payment_methods")
+}
+
+model CashRegister {
+  id        String   @id @db.Char(36)
+  code      String   @unique @db.VarChar(32)
+  name      String   @db.VarChar(80)
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  shifts CashShift[]
+
+  @@map("cash_registers")
+}
+
+model CashShift {
+  id            String    @id @db.Char(36)
+  registerId    String    @map("register_id") @db.Char(36)
+  openedById    String    @map("opened_by_id") @db.Char(36)
+  closedById    String?   @map("closed_by_id") @db.Char(36)
+  /// OPEN | CLOSED
+  status        String    @db.VarChar(16)
+  openingFloat  Decimal   @map("opening_float") @db.Decimal(14, 2)
+  /// Efectivo teórico al cierre (fondo + movimientos de efectivo).
+  expectedCash  Decimal?  @map("expected_cash") @db.Decimal(14, 2)
+  /// Efectivo contado en el arqueo de cierre.
+  countedCash   Decimal?  @map("counted_cash") @db.Decimal(14, 2)
+  /// countedCash - expectedCash
+  difference    Decimal?  @db.Decimal(14, 2)
+  /// Total virtual teórico al cierre (transferencias, QR, tarjetas, etc.).
+  expectedDigital Decimal? @map("expected_digital") @db.Decimal(14, 2)
+  /// Saldo virtual declarado / verificado al cierre.
+  countedDigital  Decimal? @map("counted_digital") @db.Decimal(14, 2)
+  /// countedDigital - expectedDigital
+  digitalDifference Decimal? @map("digital_difference") @db.Decimal(14, 2)
+  openedAt      DateTime  @default(now()) @map("opened_at") @db.DateTime(3)
+  closedAt      DateTime? @map("closed_at") @db.DateTime(3)
+  notes         String?   @db.VarChar(255)
+  closingNotes  String?   @map("closing_notes") @db.VarChar(255)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+
+  register  CashRegister   @relation(fields: [registerId], references: [id])
+  sales     Sale[]
+  movements CashMovement[]
+  counts    CashCount[]
+
+  @@index([status, openedAt])
+  @@index([registerId, status])
+  @@map("cash_shifts")
+}
+
+model CashMovement {
+  id          String   @id @db.Char(36)
+  shiftId     String   @map("shift_id") @db.Char(36)
+  /// OPENING | SALE_IN | SALE_VOID_OUT | CASH_IN | CASH_OUT | WITHDRAWAL
+  type        String   @db.VarChar(32)
+  amount      Decimal  @db.Decimal(14, 2)
+  reason      String   @db.VarChar(255)
+  referenceType String? @map("reference_type") @db.VarChar(64)
+  referenceId   String? @map("reference_id") @db.Char(36)
+  createdById String?  @map("created_by_id") @db.Char(36)
+  createdAt   DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  shift CashShift @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+
+  @@index([shiftId, createdAt])
+  @@map("cash_movements")
+}
+
+/// Arqueos intermedios o de cierre asociados a un turno.
+model CashCount {
+  id           String   @id @db.Char(36)
+  shiftId      String   @map("shift_id") @db.Char(36)
+  /// INTERIM | CLOSING
+  kind         String   @db.VarChar(16)
+  expectedCash Decimal  @map("expected_cash") @db.Decimal(14, 2)
+  countedCash  Decimal  @map("counted_cash") @db.Decimal(14, 2)
+  difference   Decimal  @db.Decimal(14, 2)
+  notes        String?  @db.VarChar(255)
+  createdById  String?  @map("created_by_id") @db.Char(36)
+  createdAt    DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  shift CashShift @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+
+  @@index([shiftId, createdAt])
+  @@map("cash_counts")
+}
+
+model SaleSequence {
+  year       Int @id
+  lastNumber Int @map("last_number")
+
+  @@map("sale_sequences")
+}
+
+model Customer {
+  id             String   @id @db.Char(36)
+  code           String   @unique @db.VarChar(32)
+  name           String   @db.VarChar(160)
+  phone          String?  @db.VarChar(40)
+  email          String?  @db.VarChar(160)
+  document       String?  @db.VarChar(40)
+  notes          String?  @db.VarChar(255)
+  creditEnabled  Boolean  @default(true) @map("credit_enabled")
+  creditLimit    Decimal? @map("credit_limit") @db.Decimal(14, 2)
+  /// Deuda actual (positivo = nos debe). Solo se actualiza junto a un movimiento de libro.
+  currentBalance Decimal  @default(0) @map("current_balance") @db.Decimal(14, 2)
+  isActive       Boolean  @default(true) @map("is_active")
+  createdAt      DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  sales   Sale[]
+  ledger  CustomerLedger[]
+  orders  Order[]
+
+  @@index([name])
+  @@index([isActive, name])
+  @@map("customers")
+}
+
+/// Libro de cuenta corriente. El saldo del cliente se deriva/actualiza con estos movimientos.
+model CustomerLedger {
+  id            String   @id @db.Char(36)
+  customerId    String   @map("customer_id") @db.Char(36)
+  /// SALE_CHARGE | PAYMENT | ADJUSTMENT | VOID_REVERSAL
+  type          String   @db.VarChar(32)
+  /// Positivo aumenta deuda; negativo la reduce.
+  amount        Decimal  @db.Decimal(14, 2)
+  balanceAfter  Decimal  @map("balance_after") @db.Decimal(14, 2)
+  reason        String   @db.VarChar(255)
+  referenceType String?  @map("reference_type") @db.VarChar(64)
+  referenceId   String?  @map("reference_id") @db.Char(36)
+  paymentMethod String?  @map("payment_method") @db.VarChar(32)
+  createdById   String?  @map("created_by_id") @db.Char(36)
+  createdAt     DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId, createdAt])
+  @@index([referenceType, referenceId])
+  @@map("customer_ledger")
+}
+
+model Sale {
+  id              String    @id @db.Char(36)
+  number          String    @unique @db.VarChar(32)
+  cashShiftId     String?   @map("cash_shift_id") @db.Char(36)
+  customerId      String?   @map("customer_id") @db.Char(36)
+  /// OPEN | COMPLETED | VOIDED
+  status          String    @db.VarChar(16)
+  /// COUNTER | ORDER
+  saleKind        String    @default("COUNTER") @map("sale_kind") @db.VarChar(16)
+  /// PICKUP | DELIVERY (solo ORDER)
+  channel         String?   @db.VarChar(16)
+  /// PENDING | PREPARING | READY | DELIVERED | CANCELLED (solo ORDER)
+  fulfillmentStatus String? @map("fulfillment_status") @db.VarChar(16)
+  /// UNPAID | PARTIAL | PAID
+  paymentStatus   String    @default("PAID") @map("payment_status") @db.VarChar(16)
+  phone           String?   @db.VarChar(40)
+  address         String?   @db.VarChar(255)
+  inventoryCommittedAt DateTime? @map("inventory_committed_at") @db.DateTime(3)
+  subtotal        Decimal   @db.Decimal(14, 2)
+  discountAmount  Decimal   @default(0) @map("discount_amount") @db.Decimal(14, 2)
+  surchargeAmount Decimal   @default(0) @map("surcharge_amount") @db.Decimal(14, 2)
+  total           Decimal   @db.Decimal(14, 2)
+  costTotal       Decimal   @map("cost_total") @db.Decimal(14, 2)
+  customerName    String?   @map("customer_name") @db.VarChar(160)
+  notes           String?   @db.VarChar(255)
+  idempotencyKey  String?   @unique @map("idempotency_key") @db.VarChar(64)
+  createdById     String    @map("created_by_id") @db.Char(36)
+  voidedAt        DateTime? @map("voided_at") @db.DateTime(3)
+  voidedById      String?   @map("voided_by_id") @db.Char(36)
+  voidReason      String?   @map("void_reason") @db.VarChar(255)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+
+  cashShift CashShift?    @relation(fields: [cashShiftId], references: [id], onDelete: Restrict)
+  customer  Customer?     @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  items     SaleItem[]
+  payments  SalePayment[]
+
+  @@index([createdAt])
+  @@index([status, createdAt])
+  @@index([cashShiftId])
+  @@index([customerId])
+  @@index([saleKind])
+  @@index([fulfillmentStatus])
+  @@index([paymentStatus])
+  @@map("sales")
+}
+
+model SaleItem {
+  id               String  @id @db.Char(36)
+  saleId           String  @map("sale_id") @db.Char(36)
+  productId        String  @map("product_id") @db.Char(36)
+  brandId          String  @map("brand_id") @db.Char(36)
+  brandName        String  @map("brand_name") @db.VarChar(120)
+  productName      String  @map("product_name") @db.VarChar(160)
+  /// PRODUCT | SANDWICH_MADE_TO_ORDER
+  itemType         String  @map("item_type") @db.VarChar(32)
+  sandwichRecipeId String? @map("sandwich_recipe_id") @db.Char(36)
+  sandwichMode     String? @map("sandwich_mode") @db.VarChar(32)
+  quantity         Decimal @db.Decimal(14, 4)
+  unitLabel        String  @map("unit_label") @db.VarChar(48)
+  unitPrice        Decimal @map("unit_price") @db.Decimal(14, 2)
+  lineSubtotal     Decimal @map("line_subtotal") @db.Decimal(14, 2)
+  discountAmount   Decimal @default(0) @map("discount_amount") @db.Decimal(14, 2)
+  lineTotal        Decimal @map("line_total") @db.Decimal(14, 2)
+  unitCost         Decimal @map("unit_cost") @db.Decimal(14, 4)
+  lineCost         Decimal @map("line_cost") @db.Decimal(14, 2)
+  notes            String? @db.VarChar(255)
+
+  sale      Sale              @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  product   Product           @relation(fields: [productId], references: [id])
+  modifiers SaleItemModifier[]
+
+  @@index([saleId])
+  @@index([productId])
+  @@map("sale_items")
+}
+
+/// Extra / personalización de una línea (p. ej. más queso en un sándwich de esa venta).
+model SaleItemModifier {
+  id             String  @id @db.Char(36)
+  saleItemId     String  @map("sale_item_id") @db.Char(36)
+  /// EXTRA
+  kind           String  @db.VarChar(16)
+  ingredientId   String? @map("ingredient_id") @db.Char(36)
+  ingredientName String  @map("ingredient_name") @db.VarChar(160)
+  quantity       Decimal @db.Decimal(14, 4)
+  unitLabel      String  @map("unit_label") @db.VarChar(48)
+  unitPrice      Decimal @map("unit_price") @db.Decimal(14, 2)
+  lineTotal      Decimal @map("line_total") @db.Decimal(14, 2)
+  unitCost       Decimal @map("unit_cost") @db.Decimal(14, 4)
+  lineCost       Decimal @map("line_cost") @db.Decimal(14, 2)
+  notes          String? @db.VarChar(255)
+
+  saleItem   SaleItem @relation(fields: [saleItemId], references: [id], onDelete: Cascade)
+  ingredient Product? @relation("SaleItemModifierIngredient", fields: [ingredientId], references: [id], onDelete: SetNull)
+
+  @@index([saleItemId])
+  @@index([ingredientId])
+  @@map("sale_item_modifiers")
+}
+
+model SalePayment {
+  id              String   @id @db.Char(36)
+  saleId          String   @map("sale_id") @db.Char(36)
+  paymentMethodId String   @map("payment_method_id") @db.Char(36)
+  amount          Decimal  @db.Decimal(14, 2)
+  tenderedAmount  Decimal? @map("tendered_amount") @db.Decimal(14, 2)
+  changeAmount    Decimal? @map("change_amount") @db.Decimal(14, 2)
+  /// PENDING | CONFIRMED | VOIDED
+  status          String   @db.VarChar(16)
+  notes           String?  @db.VarChar(255)
+  createdAt       DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  sale          Sale          @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  paymentMethod PaymentMethod @relation(fields: [paymentMethodId], references: [id])
+
+  @@index([saleId])
+  @@map("sale_payments")
+}
+
+model ProductPriceHistory {
+  id         String   @id @db.Char(36)
+  productId  String   @map("product_id") @db.Char(36)
+  costPrice  Decimal  @map("cost_price") @db.Decimal(14, 2)
+  salePrice  Decimal  @map("sale_price") @db.Decimal(14, 2)
+  changedBy  String?  @map("changed_by") @db.Char(36)
+  reason     String?  @db.VarChar(255)
+  createdAt  DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId, createdAt])
+  @@map("product_price_history")
+}
+
+/// Metadatos técnicos del sistema (versión de esquema lógico, etc.).
+model SystemMeta {
+  id        String   @id @db.Char(36)
+  key       String   @unique @db.VarChar(64)
+  value     String   @db.VarChar(255)
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@map("system_meta")
+}
+
+model Role {
+  id          String   @id @db.Char(36)
+  code        String   @unique @db.VarChar(32)
+  name        String   @db.VarChar(80)
+  description String?  @db.VarChar(255)
+  isSystem    Boolean  @default(true) @map("is_system")
+  createdAt   DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  users           User[]
+  rolePermissions RolePermission[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String   @id @db.Char(36)
+  code        String   @unique @db.VarChar(64)
+  module      String   @db.VarChar(64)
+  action      String   @db.VarChar(32)
+  description String   @db.VarChar(255)
+  createdAt   DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  rolePermissions RolePermission[]
+  userOverrides   UserPermissionOverride[]
+
+  @@index([module, action])
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String @map("role_id") @db.Char(36)
+  permissionId String @map("permission_id") @db.Char(36)
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model User {
+  id           String    @id @db.Char(36)
+  username     String    @unique @db.VarChar(32)
+  fullName     String    @map("full_name") @db.VarChar(120)
+  passwordHash String    @map("password_hash") @db.VarChar(255)
+  roleId       String    @map("role_id") @db.Char(36)
+  isActive     Boolean   @default(true) @map("is_active")
+  lastLoginAt  DateTime? @map("last_login_at") @db.DateTime(3)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+
+  role            Role                     @relation(fields: [roleId], references: [id])
+  sessions        Session[]
+  permissionOverrides UserPermissionOverride[]
+  auditLogs       AuditLog[]               @relation("AuditActor")
+
+  @@index([roleId])
+  @@index([isActive])
+  @@map("users")
+}
+
+model UserPermissionOverride {
+  id           String   @id @db.Char(36)
+  userId       String   @map("user_id") @db.Char(36)
+  permissionId String   @map("permission_id") @db.Char(36)
+  /// true = conceder, false = revocar respecto del rol
+  granted      Boolean
+  createdAt    DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, permissionId])
+  @@map("user_permission_overrides")
+}
+
+model Session {
+  id               String    @id @db.Char(36)
+  userId           String    @map("user_id") @db.Char(36)
+  tokenHash        String    @unique @map("token_hash") @db.VarChar(64)
+  csrfToken        String    @map("csrf_token") @db.VarChar(64)
+  ipAddress        String?   @map("ip_address") @db.VarChar(64)
+  userAgent        String?   @map("user_agent") @db.VarChar(512)
+  expiresAt        DateTime  @map("expires_at") @db.DateTime(3)
+  revokedAt        DateTime? @map("revoked_at") @db.DateTime(3)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  lastSeenAt       DateTime  @default(now()) @map("last_seen_at") @db.DateTime(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+model LoginAttempt {
+  id            String   @id @db.Char(36)
+  username      String   @db.VarChar(32)
+  ipAddress     String?  @map("ip_address") @db.VarChar(64)
+  success       Boolean
+  failureReason String?  @map("failure_reason") @db.VarChar(120)
+  createdAt     DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  @@index([username, createdAt])
+  @@index([ipAddress, createdAt])
+  @@map("login_attempts")
+}
+
+model AuditLog {
+  id         String   @id @db.Char(36)
+  actorId    String?  @map("actor_id") @db.Char(36)
+  action     String   @db.VarChar(64)
+  entityType String   @map("entity_type") @db.VarChar(64)
+  entityId   String?  @map("entity_id") @db.Char(36)
+  summary    String   @db.VarChar(255)
+  metadata   Json?
+  ipAddress  String?  @map("ip_address") @db.VarChar(64)
+  createdAt  DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  actor User? @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([actorId, createdAt])
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model Supplier {
+  id             String   @id @db.Char(36)
+  code           String   @unique @db.VarChar(32)
+  name           String   @db.VarChar(160)
+  phone          String?  @db.VarChar(40)
+  email          String?  @db.VarChar(160)
+  document       String?  @db.VarChar(40)
+  notes          String?  @db.VarChar(255)
+  /// Lo que debemos al proveedor (positivo = deuda).
+  currentBalance Decimal  @default(0) @map("current_balance") @db.Decimal(14, 2)
+  isActive       Boolean  @default(true) @map("is_active")
+  createdAt      DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  purchases Purchase[]
+  ledger    SupplierLedger[]
+
+  @@index([name])
+  @@index([isActive, name])
+  @@map("suppliers")
+}
+
+model SupplierLedger {
+  id            String   @id @db.Char(36)
+  supplierId    String   @map("supplier_id") @db.Char(36)
+  /// PURCHASE_CHARGE | PAYMENT | ADJUSTMENT | VOID_REVERSAL
+  type          String   @db.VarChar(32)
+  /// Positivo aumenta deuda; negativo la reduce.
+  amount        Decimal  @db.Decimal(14, 2)
+  balanceAfter  Decimal  @map("balance_after") @db.Decimal(14, 2)
+  reason        String   @db.VarChar(255)
+  referenceType String?  @map("reference_type") @db.VarChar(64)
+  referenceId   String?  @map("reference_id") @db.Char(36)
+  paymentMethod String?  @map("payment_method") @db.VarChar(32)
+  createdById   String?  @map("created_by_id") @db.Char(36)
+  createdAt     DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  supplier Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+
+  @@index([supplierId, createdAt])
+  @@index([referenceType, referenceId])
+  @@map("supplier_ledger")
+}
+
+model PurchaseSequence {
+  year       Int @id
+  lastNumber Int @map("last_number")
+
+  @@map("purchase_sequences")
+}
+
+model Purchase {
+  id           String    @id @db.Char(36)
+  number       String    @unique @db.VarChar(32)
+  supplierId   String    @map("supplier_id") @db.Char(36)
+  /// DRAFT | RECEIVED | VOIDED
+  status       String    @db.VarChar(16)
+  subtotal     Decimal   @db.Decimal(14, 2)
+  total        Decimal   @db.Decimal(14, 2)
+  notes        String?   @db.VarChar(255)
+  createdById  String    @map("created_by_id") @db.Char(36)
+  receivedAt   DateTime? @map("received_at") @db.DateTime(3)
+  receivedById String?   @map("received_by_id") @db.Char(36)
+  voidedAt     DateTime? @map("voided_at") @db.DateTime(3)
+  voidedById   String?   @map("voided_by_id") @db.Char(36)
+  voidReason   String?   @map("void_reason") @db.VarChar(255)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+
+  supplier Supplier       @relation(fields: [supplierId], references: [id])
+  items    PurchaseItem[]
+
+  @@index([status, createdAt])
+  @@index([supplierId, createdAt])
+  @@map("purchases")
+}
+
+model PurchaseItem {
+  id          String    @id @db.Char(36)
+  purchaseId  String    @map("purchase_id") @db.Char(36)
+  productId   String    @map("product_id") @db.Char(36)
+  productName String    @map("product_name") @db.VarChar(160)
+  quantity    Decimal   @db.Decimal(14, 4)
+  unitCost    Decimal   @map("unit_cost") @db.Decimal(14, 4)
+  lineTotal   Decimal   @map("line_total") @db.Decimal(14, 2)
+  expiresAt   DateTime? @map("expires_at") @db.DateTime(3)
+
+  purchase Purchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  product  Product  @relation(fields: [productId], references: [id])
+
+  @@index([purchaseId])
+  @@index([productId])
+  @@map("purchase_items")
+}
+
+model OrderSequence {
+  year       Int @id
+  lastNumber Int @map("last_number")
+
+  @@map("order_sequences")
+}
+
+model Order {
+  id                     String    @id @db.Char(36)
+  number                 String    @unique @db.VarChar(32)
+  /// PICKUP | DELIVERY
+  channel                String    @db.VarChar(16)
+  customerId             String?   @map("customer_id") @db.Char(36)
+  customerName           String    @map("customer_name") @db.VarChar(160)
+  phone                  String?   @db.VarChar(40)
+  address                String?   @db.VarChar(255)
+  /// PENDING | PREPARING | READY | DELIVERED | CANCELLED
+  status                 String    @db.VarChar(16)
+  /// UNPAID | PAID
+  paymentStatus          String    @map("payment_status") @db.VarChar(16)
+  subtotal               Decimal   @db.Decimal(14, 2)
+  discountAmount         Decimal   @default(0) @map("discount_amount") @db.Decimal(14, 2)
+  total                  Decimal   @db.Decimal(14, 2)
+  notes                  String?   @db.VarChar(255)
+  inventoryFulfilledAt   DateTime? @map("inventory_fulfilled_at") @db.DateTime(3)
+  inventoryFulfilledById String?   @map("inventory_fulfilled_by_id") @db.Char(36)
+  createdById            String    @map("created_by_id") @db.Char(36)
+  cancelledAt            DateTime? @map("cancelled_at") @db.DateTime(3)
+  cancelledById          String?   @map("cancelled_by_id") @db.Char(36)
+  cancelReason           String?   @map("cancel_reason") @db.VarChar(255)
+  createdAt              DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt              DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+
+  customer      Customer?            @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  items         OrderItem[]
+  statusHistory OrderStatusHistory[]
+
+  @@index([status, createdAt])
+  @@index([paymentStatus, createdAt])
+  @@index([channel, createdAt])
+  @@index([customerId])
+  @@map("orders")
+}
+
+model OrderItem {
+  id          String  @id @db.Char(36)
+  orderId     String  @map("order_id") @db.Char(36)
+  productId   String  @map("product_id") @db.Char(36)
+  productName String  @map("product_name") @db.VarChar(160)
+  quantity    Decimal @db.Decimal(14, 4)
+  unitPrice   Decimal @map("unit_price") @db.Decimal(14, 2)
+  lineTotal   Decimal @map("line_total") @db.Decimal(14, 2)
+  notes       String? @db.VarChar(255)
+
+  order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id])
+
+  @@index([orderId])
+  @@index([productId])
+  @@map("order_items")
+}
+
+model OrderStatusHistory {
+  id          String   @id @db.Char(36)
+  orderId     String   @map("order_id") @db.Char(36)
+  fromStatus  String?  @map("from_status") @db.VarChar(16)
+  toStatus    String   @map("to_status") @db.VarChar(16)
+  note        String?  @db.VarChar(255)
+  createdById String   @map("created_by_id") @db.Char(36)
+  createdAt   DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, createdAt])
+  @@map("order_status_history")
+}
+
+/// Perfil comercial del negocio (fila singleton).
+model BusinessProfile {
+  id         String   @id @db.Char(36)
+  /// Siempre "default"
+  key        String   @unique @db.VarChar(32)
+  tradeName  String   @map("trade_name") @db.VarChar(160)
+  legalName  String?  @map("legal_name") @db.VarChar(160)
+  taxId      String?  @map("tax_id") @db.VarChar(40)
+  address    String?  @db.VarChar(255)
+  city       String?  @db.VarChar(80)
+  province   String?  @db.VarChar(80)
+  phone      String?  @db.VarChar(40)
+  whatsapp   String?  @db.VarChar(40)
+  email      String?  @db.VarChar(160)
+  website    String?  @db.VarChar(255)
+  currency   String   @default("ARS") @db.VarChar(8)
+  timezone   String   @default("America/Argentina/Tucuman") @db.VarChar(64)
+  notes      String?  @db.VarChar(500)
+  updatedById String? @map("updated_by_id") @db.Char(36)
+  createdAt  DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@map("business_profiles")
+}
+
+/// Límites y reglas operativas tipadas (fila singleton).
+model OperationalLimits {
+  id                            String  @id @db.Char(36)
+  key                           String  @unique @db.VarChar(32)
+  maxDiscountPercent            Decimal @default(20) @map("max_discount_percent") @db.Decimal(5, 2)
+  maxPriceVariancePercent       Decimal @default(30) @map("max_price_variance_percent") @db.Decimal(5, 2)
+  allowSalesBelowCost           Boolean @default(false) @map("allow_sales_below_cost")
+  allowNegativeStock            Boolean @default(false) @map("allow_negative_stock")
+  allowSaleVoid                 Boolean @default(true) @map("allow_sale_void")
+  allowTicketReprint            Boolean @default(true) @map("allow_ticket_reprint")
+  allowStockAdjustments         Boolean @default(true) @map("allow_stock_adjustments")
+  allowRecipeEdit               Boolean @default(true) @map("allow_recipe_edit")
+  requireVoidReason             Boolean @default(true) @map("require_void_reason")
+  sandwichDefaultMarginPercent  Decimal @default(40) @map("sandwich_default_margin_percent") @db.Decimal(5, 2)
+  expiryWarningDays             Int     @default(14) @map("expiry_warning_days")
+  defaultOpeningFloat           Decimal @default(0) @map("default_opening_float") @db.Decimal(14, 2)
+  requireCashCountOnClose       Boolean @default(true) @map("require_cash_count_on_close")
+  maxCashDifferenceWithoutNote  Decimal @default(0) @map("max_cash_difference_without_note") @db.Decimal(14, 2)
+  loginMaxAttempts              Int     @default(5) @map("login_max_attempts")
+  loginWindowMinutes            Int     @default(15) @map("login_window_minutes")
+  sessionTtlHours               Int     @default(12) @map("session_ttl_hours")
+  reportDefaultDays             Int     @default(30) @map("report_default_days")
+  orderCancelRequiresReason     Boolean @default(true) @map("order_cancel_requires_reason")
+  deliveryRequiresAddress       Boolean @default(true) @map("delivery_requires_address")
+  pickupDefaultReadyMinutes     Int     @default(20) @map("pickup_default_ready_minutes")
+  updatedById                   String? @map("updated_by_id") @db.Char(36)
+  createdAt                     DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt                     DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@map("operational_limits")
+}
+
+model TicketTemplate {
+  id            String   @id @db.Char(36)
+  code          String   @unique @db.VarChar(32)
+  name          String   @db.VarChar(80)
+  headerText    String?  @map("header_text") @db.VarChar(255)
+  footerText    String?  @map("footer_text") @db.VarChar(255)
+  customMessage String?  @map("custom_message") @db.VarChar(500)
+  showLogo      Boolean  @default(false) @map("show_logo")
+  showAddress   Boolean  @default(true) @map("show_address")
+  showPhone     Boolean  @default(true) @map("show_phone")
+  showWhatsapp  Boolean  @default(true) @map("show_whatsapp")
+  paperWidthMm  Int      @default(80) @map("paper_width_mm")
+  copies        Int      @default(1)
+  isActive      Boolean  @default(true) @map("is_active")
+  updatedById   String?  @map("updated_by_id") @db.Char(36)
+  createdAt     DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@map("ticket_templates")
+}
+
+model WhatsappTemplate {
+  id          String   @id @db.Char(36)
+  code        String   @unique @db.VarChar(32)
+  name        String   @db.VarChar(80)
+  body        String   @db.VarChar(1000)
+  isActive    Boolean  @default(true) @map("is_active")
+  updatedById String?  @map("updated_by_id") @db.Char(36)
+  createdAt   DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@map("whatsapp_templates")
+}
+
+model NotificationRule {
+  id          String   @id @db.Char(36)
+  code        String   @unique @db.VarChar(32)
+  enabled     Boolean  @default(true)
+  threshold   Decimal? @db.Decimal(14, 4)
+  notes       String?  @db.VarChar(255)
+  updatedById String?  @map("updated_by_id") @db.Char(36)
+  createdAt   DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@map("notification_rules")
+}
+
+model SystemPreferences {
+  id               String   @id @db.Char(36)
+  key              String   @unique @db.VarChar(32)
+  dateFormat       String   @default("DD/MM/YYYY") @map("date_format") @db.VarChar(16)
+  numberLocale     String   @default("es-AR") @map("number_locale") @db.VarChar(16)
+  themePreference  String   @default("light") @map("theme_preference") @db.VarChar(16)
+  showBrandOnTicket Boolean @default(true) @map("show_brand_on_ticket")
+  enablePwaHints   Boolean  @default(true) @map("enable_pwa_hints")
+  updatedById      String?  @map("updated_by_id") @db.Char(36)
+  createdAt        DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@map("system_preferences")
+}

@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="es-AR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#1B301B" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <title>Sin conexión — Símbol & Vito</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f7f5f0;
+        --card: #fffdf8;
+        --ink: #1b301b;
+        --muted: #5f6b5a;
+        --accent: #6f8f4e;
+        --border: #d9d2c4;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        min-height: 100dvh;
+        display: grid;
+        place-items: center;
+        padding: max(24px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right))
+          max(24px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
+        font-family: Manrope, Segoe UI, sans-serif;
+        background:
+          radial-gradient(circle at top left, rgba(168, 192, 122, 0.28), transparent 42%),
+          linear-gradient(160deg, #f7f5f0, #efe8dc);
+        color: var(--ink);
+      }
+      .card {
+        width: min(440px, 100%);
+        background: color-mix(in srgb, var(--card) 92%, transparent);
+        border: 1px solid var(--border);
+        border-radius: 18px;
+        padding: 28px 24px;
+        box-shadow: 0 18px 40px rgba(27, 48, 27, 0.08);
+      }
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 12px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--accent);
+        font-weight: 700;
+        margin-bottom: 12px;
+      }
+      .logo {
+        width: 36px;
+        height: 36px;
+        border-radius: 10px;
+        background: var(--ink);
+        color: #f7f5f0;
+        display: grid;
+        place-items: center;
+        font-size: 11px;
+        font-weight: 700;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-family: Fraunces, Georgia, serif;
+        font-size: 2rem;
+        line-height: 1.15;
+      }
+      p {
+        margin: 0 0 18px;
+        color: var(--muted);
+        line-height: 1.5;
+      }
+      button {
+        appearance: none;
+        border: 0;
+        border-radius: 10px;
+        background: var(--ink);
+        color: #f7f5f0;
+        padding: 12px 16px;
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button:hover { filter: brightness(1.08); }
+      .hint { margin-top: 14px; font-size: 12px; color: var(--muted); }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <div class="badge"><span class="logo">S&amp;V</span> Modo offline</div>
+      <h1>Sin conexión</h1>
+      <p>
+        La app quedó instalada, pero esta pantalla necesita red para operar ventas,
+        caja e inventario. Reintentá cuando vuelva internet.
+      </p>
+      <button type="button" onclick="location.reload()">Reintentar</button>
+      <p class="hint">Símbol &amp; Vito · cache básica de la PWA</p>
+    </main>
+    <script>
+      window.addEventListener("online", function () {
+        location.reload();
+      });
+    </script>
+  </body>
+</html>

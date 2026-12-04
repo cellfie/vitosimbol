@@ -1,0 +1,91 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Manrope", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Fraunces", Georgia, serif;
+
+  --color-background: #f7f5f0;
+  --color-foreground: #12160f;
+  --color-card: #fffcf7;
+  --color-card-foreground: #12160f;
+  --color-popover: #fffcf7;
+  --color-popover-foreground: #12160f;
+  --color-primary: #1b301b;
+  --color-primary-foreground: #f4f7ef;
+  --color-secondary: #e8e0d3;
+  --color-secondary-foreground: #1b301b;
+  --color-muted: #ebe6dc;
+  --color-muted-foreground: #5c6454;
+  --color-accent: #637a47;
+  --color-accent-foreground: #f7faf2;
+  --color-destructive: #9f2d2d;
+  --color-destructive-foreground: #fff7f7;
+  --color-border: #d9d2c4;
+  --color-input: #d9d2c4;
+  --color-ring: #4a5d3b;
+  --radius-sm: 0.375rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(-0.6rem) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes toast-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-0.4rem) scale(0.98);
+  }
+}
+
+@utility animate-toast-in {
+  animation: toast-in 220ms ease-out both;
+}
+
+@utility animate-toast-out {
+  animation: toast-out 200ms ease-in both;
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    min-height: 100dvh;
+  }
+
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    background-image:
+      radial-gradient(ellipse 80% 50% at 10% -10%, rgb(99 122 71 / 0.14), transparent),
+      radial-gradient(ellipse 60% 40% at 100% 0%, rgb(27 48 27 / 0.08), transparent);
+  }
+
+  /* PWA standalone: menos bounce y sensación de app nativa */
+  @media all and (display-mode: standalone) {
+    html,
+    body {
+      overscroll-behavior: none;
+    }
+  }
+}

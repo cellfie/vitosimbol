@@ -1,0 +1,15 @@
+{
+  "name": "@cabana/config",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./typescript/base.json": "./typescript/base.json",
+    "./typescript/react.json": "./typescript/react.json",
+    "./eslint/base.mjs": "./eslint/base.mjs"
+  },
+  "files": [
+    "eslint",
+    "typescript"
+  ]
+}

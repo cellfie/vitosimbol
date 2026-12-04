@@ -1,0 +1,34 @@
+{
+  "name": "cabana-el-simbol",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Sistema de gestión comercial — Cabaña El Símbol & Vito",
+  "packageManager": "pnpm@10.20.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "@prisma/client",
+      "@prisma/engines",
+      "esbuild",
+      "prisma"
+    ]
+  },
+  "scripts": {
+    "dev": "pnpm --filter @cabana/shared build && pnpm -r --parallel --filter @cabana/web --filter @cabana/api run dev",
+    "dev:web": "pnpm --filter @cabana/web dev",
+    "dev:api": "pnpm --filter @cabana/api dev",
+    "build": "pnpm -r --filter @cabana/shared --filter @cabana/api --filter @cabana/web run build",
+    "lint": "pnpm -r --filter @cabana/shared --filter @cabana/api --filter @cabana/web run lint",
+    "typecheck": "pnpm -r --filter @cabana/shared --filter @cabana/api --filter @cabana/web run typecheck",
+    "test": "pnpm -r --filter @cabana/api --filter @cabana/web run test",
+    "db:setup": "pnpm --filter @cabana/api run db:setup",
+    "db:migrate": "pnpm --filter @cabana/api run db:migrate",
+    "db:seed": "pnpm --filter @cabana/api run db:seed",
+    "db:verify": "pnpm --filter @cabana/api run db:verify",
+    "db:generate": "pnpm --filter @cabana/api run db:generate",
+    "db:sync-sql": "pnpm --filter @cabana/api run db:sync-sql",
+    "create-admin": "pnpm --filter @cabana/api run create-admin"
+  }
+}
