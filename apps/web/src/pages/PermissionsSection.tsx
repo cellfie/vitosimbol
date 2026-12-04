@@ -39,6 +39,11 @@ function mutationMessage(error: unknown, fallback: string) {
   return error instanceof ApiClientError || error instanceof Error ? error.message : fallback;
 }
 
+/** "1 concedido" / "3 concedidos" (concordancia en singular y plural). */
+function countLabel(count: number, singular: string, plural: string) {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
 function sameSet(a: Set<string>, b: Set<string>) {
   if (a.size !== b.size) return false;
   for (const value of a) if (!b.has(value)) return false;
@@ -276,7 +281,7 @@ function TemplateEditor({ overview }: { overview: PermissionsOverview }) {
           <div className="min-w-0">
             <p className="font-medium">Plantilla del rol Empleado</p>
             <p className="text-xs text-muted-foreground">
-              Se aplica a los {followers} empleado{followers === 1 ? "" : "s"} activos sin
+              Se aplica a {countLabel(followers, "empleado activo", "empleados activos")} sin
               excepciones propias.
             </p>
           </div>
@@ -311,8 +316,9 @@ function TemplateEditor({ overview }: { overview: PermissionsOverview }) {
         </div>
         {dirty && (
           <p className="rounded-lg bg-amber-500/10 px-3 py-1.5 text-xs text-amber-800">
-            Cambios sin guardar: +{change.added.length} concedidos · −{change.removed.length} quitados.
-            Al guardar, afectan a los empleados sin excepciones.
+            Cambios sin guardar: +{countLabel(change.added.length, "concedido", "concedidos")} ·
+            −{countLabel(change.removed.length, "quitado", "quitados")}. Al guardar, afectan a los
+            empleados sin excepciones.
           </p>
         )}
       </div>
@@ -405,7 +411,7 @@ function UserPermissionDialog({
           <div className="flex flex-col gap-2 sm:flex-row">
             <p className="self-center text-xs text-muted-foreground">
               {dirty
-                ? `Cambios: +${change.added.length} concedidos · −${change.removed.length} quitados`
+                ? `Cambios: +${countLabel(change.added.length, "concedido", "concedidos")} · −${countLabel(change.removed.length, "quitado", "quitados")}`
                 : `Excepciones actuales: +${user.granted.length} · −${user.revoked.length}`}
             </p>
             <div className="flex gap-2">
@@ -508,16 +514,16 @@ function UsersPermissions({ overview }: { overview: PermissionsOverview }) {
                       ) : (
                         <>
                           <span className="rounded-full bg-background px-2 py-0.5 text-muted-foreground ring-1 ring-border">
-                            {u.permissions.length} permisos activos
+                            {countLabel(u.permissions.length, "permiso activo", "permisos activos")}
                           </span>
                           {u.granted.length > 0 && (
                             <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-emerald-700">
-                              +{u.granted.length} concedidos
+                              +{countLabel(u.granted.length, "concedido", "concedidos")}
                             </span>
                           )}
                           {u.revoked.length > 0 && (
                             <span className="rounded-full bg-orange-500/10 px-2 py-0.5 text-orange-700">
-                              −{u.revoked.length} quitados
+                              −{countLabel(u.revoked.length, "quitado", "quitados")}
                             </span>
                           )}
                         </>

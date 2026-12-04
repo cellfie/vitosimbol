@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { Suspense, useEffect, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
+import { ErrorBoundary } from "@/components/ui/error-boundary";
 import { Modal } from "@/components/ui/modal";
 import { InputDialogHost } from "@/components/ui/input-dialog-host";
 import { Toaster } from "@/components/ui/toaster";
@@ -501,18 +502,20 @@ export function AppShell() {
               : "overflow-x-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-6 sm:pb-[max(1.5rem,env(safe-area-inset-bottom))]",
           )}
         >
-          <Suspense
-            fallback={
-              <div
-                role="status"
-                className="flex h-full min-h-[40vh] items-center justify-center text-sm text-muted-foreground"
-              >
-                Cargando…
-              </div>
-            }
-          >
-            <Outlet />
-          </Suspense>
+          <ErrorBoundary resetKey={location.pathname}>
+            <Suspense
+              fallback={
+                <div
+                  role="status"
+                  className="flex h-full min-h-[40vh] items-center justify-center text-sm text-muted-foreground"
+                >
+                  Cargando…
+                </div>
+              }
+            >
+              <Outlet />
+            </Suspense>
+          </ErrorBoundary>
         </main>
       </div>
     </div>

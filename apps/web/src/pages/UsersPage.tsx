@@ -16,6 +16,7 @@ import {
   updateUser,
   type UserListItem,
 } from "@/services/auth";
+import { useAuthStore } from "@/stores/auth-store";
 import { toast } from "@/stores/toast-store";
 
 const fieldClass =
@@ -31,6 +32,7 @@ function mutationMessage(error: unknown, fallback: string) {
 export function UsersSection() {
   const queryClient = useQueryClient();
   const usersQuery = useQuery({ queryKey: ["users"], queryFn: listUsers });
+  const currentUserId = useAuthStore((s) => s.user?.id);
 
   const [q, setQ] = useState("");
   const [debouncedQ, setDebouncedQ] = useState("");
@@ -202,7 +204,12 @@ export function UsersSection() {
                       type="button"
                       size="sm"
                       variant="outline"
-                      disabled={toggleMutation.isPending}
+                      disabled={toggleMutation.isPending || user.id === currentUserId}
+                      title={
+                        user.id === currentUserId
+                          ? "No puedes desactivar tu propia cuenta"
+                          : undefined
+                      }
                       onClick={() =>
                         toggleMutation.mutate({
                           id: user.id,

@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import { registerSW } from "virtual:pwa-register";
 import { SessionBootstrap } from "@/components/auth/SessionBootstrap";
+import { ErrorBoundary } from "@/components/ui/error-boundary";
 import { AppRoutes } from "@/routes";
 import {
   usePwaStore,
@@ -80,9 +81,11 @@ createRoot(rootElement).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
-        <SessionBootstrap>
-          <AppRoutes />
-        </SessionBootstrap>
+        <ErrorBoundary>
+          <SessionBootstrap>
+            <AppRoutes />
+          </SessionBootstrap>
+        </ErrorBoundary>
       </BrowserRouter>
     </QueryClientProvider>
   </StrictMode>,
