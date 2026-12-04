@@ -245,7 +245,7 @@ export function PosPage() {
   const [payments, setPayments] = useState<PayDraft[]>([
     { code: "CASH", amount: "", tendered: "", confirmed: true },
   ]);
-  const [openingFloat, setOpeningFloat] = useState("1000");
+  const [openingFloat, setOpeningFloat] = useState(moneyInputValue(1000));
   const [searchParams] = useSearchParams();
   const [panel, setPanel] = useState<Panel>(
     searchParams.get("tab") === "orders" ? "orders" : "cart",
@@ -736,7 +736,7 @@ export function PosPage() {
   }
 
   const openShiftMutation = useMutation({
-    mutationFn: () => openCashShift({ openingFloat: Number(openingFloat) || 0 }),
+    mutationFn: () => openCashShift({ openingFloat: parseMoneyInput(openingFloat) }),
     onSuccess: async () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["pos-shift"] }),
@@ -2439,12 +2439,19 @@ export function PosPage() {
           </p>
           <label className="mt-6 block space-y-1.5 text-sm">
             <span className="text-muted-foreground">Fondo inicial</span>
-            <input
-              className={fieldClass}
-              inputMode="decimal"
-              value={openingFloat}
-              onChange={(e) => setOpeningFloat(e.target.value)}
-            />
+            <div className="relative">
+              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm font-medium text-muted-foreground">
+                $
+              </span>
+              <input
+                className={cn(fieldClass, "pl-7 tabular-nums")}
+                inputMode="numeric"
+                value={openingFloat}
+                onChange={(e) => setOpeningFloat(formatMoneyTyping(e.target.value))}
+                placeholder="0,00"
+                aria-label="Fondo inicial"
+              />
+            </div>
           </label>
           <Button
             className="mt-4 h-11 w-full"
@@ -2630,6 +2637,10 @@ export function PosPage() {
                         </Button>
                       </div>
                     </div>
+                  ) : catalogQuery.isPlaceholderData ? (
+                    <p role="status" className="text-sm text-muted-foreground">
+                      Buscando…
+                    </p>
                   ) : (
                     <p className="text-sm text-muted-foreground">
                       Sin resultados. Probá otra búsqueda o{" "}

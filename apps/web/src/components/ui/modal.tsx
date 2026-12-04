@@ -60,7 +60,8 @@ export function Modal({
       <button
         type="button"
         className="absolute inset-0 bg-foreground/45"
-        aria-label="Cerrar"
+        tabIndex={-1}
+        aria-hidden="true"
         onClick={onClose}
       />
       <div
@@ -91,7 +92,7 @@ export function Modal({
             variant="ghost"
             size="sm"
             onClick={onClose}
-            aria-label="Cerrar"
+            aria-label="Cerrar ventana"
           >
             <X className="h-4 w-4" />
           </Button>
