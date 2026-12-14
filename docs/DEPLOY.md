@@ -157,7 +157,9 @@ Servicio de la API → pestaña **Variables** → **New Variable** (o **Raw Edit
 Notas importantes:
 
 - **`DATABASE_URL`:** escríbela tal cual, con `${{` y `}}`. Es una *referencia* a la variable del servicio
-  de MySQL. Si tu servicio de base de datos no se llama `MySQL`, reemplaza esa palabra por su nombre exacto
+  de MySQL. **No pegues la URL real (`mysql://root:...`) dentro de las llaves**: Railway la interpreta como
+  el nombre de una variable, no la encuentra y la deja vacía (error `DATABASE_URL resolved to an empty string`).
+  Si tu servicio de base de datos no se llama `MySQL`, reemplaza esa palabra por su nombre exacto
   (Railway te sugiere las referencias disponibles al escribir `${{`).
 - **`WEB_ORIGIN`:** debe coincidir **exactamente** con la dirección desde la que se abre la web: con
   `https://`, sin barra final. Si no vas a usar `www`, puedes dejar solo `https://vitosimbol.site`.

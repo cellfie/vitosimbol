@@ -246,7 +246,9 @@ export function PosPage() {
     { code: "CASH", amount: "", tendered: "", confirmed: true },
   ]);
   const [openingFloat, setOpeningFloat] = useState(moneyInputValue(1000));
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const pendingAddIdRef = useRef<string | null>(null);
+  const addFromHomeConsumedRef = useRef(false);
   const [panel, setPanel] = useState<Panel>(
     searchParams.get("tab") === "orders" ? "orders" : "cart",
   );
@@ -377,6 +379,29 @@ export function PosPage() {
   useEffect(() => {
     if (searchParams.get("tab") === "orders") setPanel("orders");
   }, [searchParams]);
+
+  useEffect(() => {
+    const qParam = searchParams.get("q");
+    const addId = searchParams.get("add");
+    if (!qParam && !addId) return;
+
+    if (qParam) {
+      setQuery(qParam);
+      setBrandId("");
+      setCategoryId("");
+      setPanel("cart");
+    }
+    if (addId) {
+      pendingAddIdRef.current = addId;
+      addFromHomeConsumedRef.current = false;
+      setPanel("cart");
+    }
+
+    const next = new URLSearchParams(searchParams);
+    next.delete("q");
+    next.delete("add");
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
 
   useEffect(() => {
     setDetailSaleId(null);
@@ -722,6 +747,31 @@ export function PosPage() {
       ];
     });
   }
+
+  useEffect(() => {
+    const id = pendingAddIdRef.current;
+    if (!id || addFromHomeConsumedRef.current || !shift) return;
+    if (catalogQuery.isPending) return;
+
+    const rows = catalogQuery.data?.data ?? [];
+    const found = rows.find((p) => p.id === id);
+    if (!found) {
+      if (!catalogQuery.isFetching && searchTerm.length > 0) {
+        addFromHomeConsumedRef.current = true;
+        pendingAddIdRef.current = null;
+        toast.error("No se encontró el producto para agregar a la venta.");
+      }
+      return;
+    }
+
+    addFromHomeConsumedRef.current = true;
+    pendingAddIdRef.current = null;
+    addProduct(found);
+    setQuery("");
+    setBrandId("");
+    setCategoryId("");
+    setMobileCartOpen(true);
+  }, [shift, catalogQuery.data, catalogQuery.isPending, catalogQuery.isFetching, searchTerm]);
 
   function updateLineQty(key: string, quantity: number) {
     if (quantity <= 0.0001) {
