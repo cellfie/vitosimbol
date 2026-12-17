@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   ClipboardList,
@@ -247,6 +247,21 @@ function stockLabel(product: PosCatalogItem) {
   return `${product.stock} ${product.baseUnit.symbol}`;
 }
 
+/** Coincide exacto por código de barras o SKU (flujo de escáner). */
+function findExactScanMatch(rows: PosCatalogItem[], code: string) {
+  const q = code.trim().toLowerCase();
+  if (!q) return null;
+  const byBarcode = rows.find((p) => (p.barcode ?? "").trim().toLowerCase() === q);
+  if (byBarcode) return byBarcode;
+  const bySku = rows.find((p) => (p.sku ?? "").trim().toLowerCase() === q);
+  if (bySku) return bySku;
+  return null;
+}
+
+function looksLikeBarcode(code: string) {
+  return /^[0-9]{6,}$/.test(code.trim());
+}
+
 function roundQty4(n: number) {
   return Number(n.toFixed(4));
 }
@@ -326,6 +341,8 @@ export function PosPage() {
   const canDiscount = useAuthStore((s) => s.hasPermission("pos:discount"));
   const canOpenUnit = useAuthStore((s) => s.hasPermission("inventory:create"));
   const searchRef = useRef<HTMLInputElement>(null);
+  /** Código pendiente de Enter del escáner mientras llega el catálogo. */
+  const pendingScanRef = useRef<string | null>(null);
 
   const [query, setQuery] = useState("");
   const [brandId, setBrandId] = useState("");
@@ -888,6 +905,96 @@ export function PosPage() {
     });
   }
 
+  function focusSearchInput() {
+    window.setTimeout(() => {
+      searchRef.current?.focus();
+      searchRef.current?.select?.();
+    }, 0);
+  }
+
+  /** Agrega desde escaneo/búsqueda rápida, limpia el buscador y deja el foco listo. */
+  function finishScanAdd(product: PosCatalogItem) {
+    pendingScanRef.current = null;
+    addProduct(product);
+    setQuery("");
+    setBrandId("");
+    setCategoryId("");
+    focusSearchInput();
+  }
+
+  function resolveScanCode(code: string, rows: PosCatalogItem[]): PosCatalogItem | null {
+    const exact = findExactScanMatch(rows, code);
+    if (exact) return exact;
+    if (rows.length === 1) return rows[0] ?? null;
+    return null;
+  }
+
+  function handleSearchKeyDown(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    const code = query.trim();
+    if (!code) return;
+
+    const rowsReady =
+      searchTerm === code &&
+      !catalogQuery.isFetching &&
+      !catalogQuery.isPlaceholderData &&
+      Boolean(catalogQuery.data);
+
+    if (rowsReady) {
+      const match = resolveScanCode(code, catalog);
+      if (match) {
+        finishScanAdd(match);
+        return;
+      }
+      if (looksLikeBarcode(code)) {
+        toast.error(`No se encontró el código “${code}”.`);
+        setQuery("");
+        pendingScanRef.current = null;
+        focusSearchInput();
+        return;
+      }
+      if (catalog[0]) {
+        finishScanAdd(catalog[0]);
+        return;
+      }
+      toast.error("Sin resultados para agregar.");
+      return;
+    }
+
+    // Escáner: Enter llega antes que la respuesta del catálogo.
+    pendingScanRef.current = code;
+  }
+
+  useEffect(() => {
+    const code = pendingScanRef.current;
+    if (!code) return;
+    if (catalogQuery.isFetching || catalogQuery.isPending) return;
+    if (searchTerm !== code) return;
+    if (catalogQuery.isPlaceholderData && !catalogQuery.data) return;
+
+    const rows = catalogQuery.data?.data ?? [];
+    const match = resolveScanCode(code, rows);
+    if (match) {
+      finishScanAdd(match);
+      return;
+    }
+    pendingScanRef.current = null;
+    if (looksLikeBarcode(code) || rows.length === 0) {
+      toast.error(`No se encontró el código “${code}”.`);
+      setQuery("");
+      focusSearchInput();
+    }
+    // finishScanAdd / addProduct: resolución puntual de escaneo.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    catalogQuery.data,
+    catalogQuery.isFetching,
+    catalogQuery.isPending,
+    catalogQuery.isPlaceholderData,
+    searchTerm,
+  ]);
+
   useEffect(() => {
     const id = pendingAddIdRef.current;
     if (!id || addFromHomeConsumedRef.current || !shift) return;
@@ -911,6 +1018,7 @@ export function PosPage() {
     setBrandId("");
     setCategoryId("");
     setMobileCartOpen(true);
+    focusSearchInput();
     // addProduct es estable en la práctica para este deep-link de una sola vez.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shift, catalogQuery.data, catalogQuery.isPending, catalogQuery.isFetching, searchTerm]);
@@ -980,6 +1088,7 @@ export function PosPage() {
         saleMode: "WEIGHT",
         skipOpenCheck: true,
       });
+      focusSearchInput();
       toast.success(
         prompt.units === 1
           ? "Cuarta abierta. Producto agregado al carrito."
@@ -1455,6 +1564,52 @@ export function PosPage() {
     lastMutationErrorRef.current = mutationError.message;
     toast.error(mutationError.message);
   }, [mutationError]);
+
+  function renderSandwichCard(product: PosCatalogItem) {
+    return (
+      <div
+        key={product.id}
+        className={cn(
+          "group relative flex min-h-[6.5rem] flex-col rounded-2xl border border-border bg-card p-2.5 text-left shadow-sm transition",
+          "hover:-translate-y-0.5 hover:border-accent hover:shadow-md",
+          "ring-1 ring-accent/35",
+        )}
+      >
+        <button
+          type="button"
+          onClick={() => addProduct(product)}
+          className="flex min-h-0 flex-1 flex-col text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.98]"
+        >
+          <p className="line-clamp-2 text-sm font-medium leading-snug group-hover:text-primary">
+            {product.name}
+          </p>
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            {product.brand.code} · Sándwich
+          </p>
+          <div className="mt-auto flex items-end justify-between gap-2 pt-2">
+            <span className="font-display text-base text-primary">
+              {money(product.sandwichRecipe?.finalPrice ?? product.salePrice)}
+            </span>
+            <span className="max-w-[45%] text-right text-[10px] leading-tight text-muted-foreground">
+              {stockLabel(product)}
+            </span>
+          </div>
+        </button>
+        <button
+          type="button"
+          className="absolute top-2 right-2 rounded-md bg-background/90 p-1.5 text-muted-foreground shadow-sm ring-1 ring-border transition hover:text-primary"
+          title="Personalizar esta venta"
+          aria-label={`Personalizar ${product.name}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            openCustomizeSandwich(product);
+          }}
+        >
+          <Pencil className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    );
+  }
 
   function renderCartLines() {
     if (cart.length === 0) {
@@ -2856,16 +3011,11 @@ export function PosPage() {
                   className={cn(fieldCompactClass, "h-10 pl-9 pr-3")}
                   placeholder="Buscar producto o escanear código…"
                   value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && catalog[0]) {
-                      e.preventDefault();
-                      addProduct(catalog[0]);
-                      setQuery("");
-                      setBrandId("");
-                      setCategoryId("");
-                    }
+                  onChange={(e) => {
+                    pendingScanRef.current = null;
+                    setQuery(e.target.value);
                   }}
+                  onKeyDown={handleSearchKeyDown}
                 />
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2922,11 +3072,19 @@ export function PosPage() {
 
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-0.5">
               {catalogQuery.isPending && !catalogQuery.data ? (
-                <div className="grid grid-cols-2 gap-2 sm:gap-2.5 md:grid-cols-3">
-                  {Array.from({ length: 6 }).map((_, i) => (
-                    <Skeleton key={i} className="h-24 rounded-2xl" />
-                  ))}
-                </div>
+                showQuickSandwiches ? (
+                  <div className="grid grid-cols-2 gap-2 sm:gap-2.5 md:grid-cols-3">
+                    {Array.from({ length: 6 }).map((_, i) => (
+                      <Skeleton key={i} className="h-24 rounded-2xl" />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {Array.from({ length: 6 }).map((_, i) => (
+                      <Skeleton key={i} className="h-14 rounded-xl" />
+                    ))}
+                  </div>
+                )
               ) : catalog.length === 0 ? (
                 <div className="rounded-2xl border border-border bg-card px-4 py-8 text-center shadow-sm sm:px-6">
                   {showQuickSandwiches ? (
@@ -2966,67 +3124,90 @@ export function PosPage() {
                     </p>
                   )}
                 </div>
-              ) : (
+              ) : showQuickSandwiches ? (
                 <div
                   className={cn(
                     "grid grid-cols-2 gap-2 sm:gap-2.5 md:grid-cols-3",
                     catalogQuery.isFetching && "opacity-70 transition-opacity",
                   )}
                 >
-                  {catalog.map((product) => (
-                    <div
-                      key={product.id}
-                      className={cn(
-                        "group relative flex min-h-[6.5rem] flex-col rounded-2xl border border-border bg-card p-2.5 text-left shadow-sm transition",
-                        "hover:-translate-y-0.5 hover:border-accent hover:shadow-md",
-                        product.isSandwich && "ring-1 ring-accent/35",
-                      )}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => addProduct(product)}
-                        className="flex min-h-0 flex-1 flex-col text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.98]"
-                      >
-                        <p className="line-clamp-2 text-sm font-medium leading-snug group-hover:text-primary">
-                          {product.name}
-                        </p>
-                        <p className="mt-1 text-[11px] text-muted-foreground">
-                          {product.brand.code}
-                          {product.isSandwich ? " · Sándwich" : ""}
-                        </p>
-                        <div className="mt-auto flex items-end justify-between gap-2 pt-2">
-                          <span className="font-display text-base text-primary">
-                            {money(product.sandwichRecipe?.finalPrice ?? product.salePrice)}
-                            {product.dualMode ? (
-                              <span className="ml-1 text-[10px] font-sans font-normal text-muted-foreground">
-                                /kg
-                                {product.unitSalePrice != null
-                                  ? ` · ${money(product.unitSalePrice)}/u`
-                                  : ""}
-                              </span>
-                            ) : null}
-                          </span>
-                          <span className="max-w-[45%] text-right text-[10px] leading-tight text-muted-foreground">
-                            {stockLabel(product)}
-                          </span>
-                        </div>
-                      </button>
-                      {product.isSandwich && (
-                        <button
-                          type="button"
-                          className="absolute top-2 right-2 rounded-md bg-background/90 p-1.5 text-muted-foreground shadow-sm ring-1 ring-border transition hover:text-primary"
-                          title="Personalizar esta venta"
-                          aria-label={`Personalizar ${product.name}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openCustomizeSandwich(product);
-                          }}
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  ))}
+                  {catalog.map((product) => renderSandwichCard(product))}
+                </div>
+              ) : (
+                <div
+                  className={cn(
+                    "space-y-3",
+                    catalogQuery.isFetching && "opacity-70 transition-opacity",
+                  )}
+                >
+                  {(() => {
+                    const sandwiches = catalog.filter((p) => p.isSandwich);
+                    const products = catalog.filter((p) => !p.isSandwich);
+                    return (
+                      <>
+                        {sandwiches.length > 0 && (
+                          <div className="space-y-2">
+                            <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                              Sándwiches
+                            </p>
+                            <div className="grid grid-cols-2 gap-2 sm:gap-2.5 md:grid-cols-3">
+                              {sandwiches.map((product) => renderSandwichCard(product))}
+                            </div>
+                          </div>
+                        )}
+                        {products.length > 0 && (
+                          <div className="space-y-2">
+                            {sandwiches.length > 0 && (
+                              <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                                Productos
+                              </p>
+                            )}
+                            <ul className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
+                              {products.map((product) => (
+                                <li key={product.id}>
+                                  <button
+                                    type="button"
+                                    onClick={() => addProduct(product)}
+                                    className="flex w-full items-center gap-3 px-3 py-2.5 text-left transition hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:bg-muted"
+                                  >
+                                    <div className="min-w-0 flex-1">
+                                      <p className="truncate text-sm font-medium text-foreground">
+                                        {product.name}
+                                      </p>
+                                      <p className="truncate text-[11px] text-muted-foreground">
+                                        {product.brand.code}
+                                        {product.category?.name
+                                          ? ` · ${product.category.name}`
+                                          : ""}
+                                        {product.sku ? ` · ${product.sku}` : ""}
+                                        {" · "}
+                                        {stockLabel(product)}
+                                      </p>
+                                    </div>
+                                    <div className="shrink-0 text-right">
+                                      <p className="font-display text-sm text-primary tabular-nums">
+                                        {money(product.salePrice)}
+                                        {product.dualMode ? (
+                                          <span className="ml-1 font-sans text-[10px] font-normal text-muted-foreground">
+                                            /kg
+                                          </span>
+                                        ) : null}
+                                      </p>
+                                      {product.dualMode && product.unitSalePrice != null && (
+                                        <p className="text-[10px] text-muted-foreground tabular-nums">
+                                          {money(product.unitSalePrice)}/u
+                                        </p>
+                                      )}
+                                    </div>
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
                 </div>
               )}
             </div>
@@ -3509,7 +3690,10 @@ export function PosPage() {
 
       <Modal
         open={Boolean(dualPick)}
-        onClose={() => setDualPick(null)}
+        onClose={() => {
+          setDualPick(null);
+          focusSearchInput();
+        }}
         title={dualPick?.name ?? "Elegir modo"}
         description={
           dualPick
@@ -3534,6 +3718,7 @@ export function PosPage() {
                   itemType: "PRODUCT",
                 });
                 setDualPick(null);
+                focusSearchInput();
               }}
             >
               Vender 1 cuarta
@@ -3607,6 +3792,7 @@ export function PosPage() {
         onClose={() => {
           if (openUnitForSaleMutation.isPending) return;
           setWeightProduct(null);
+          focusSearchInput();
         }}
         title="Cantidad / peso"
         description={
@@ -3624,7 +3810,10 @@ export function PosPage() {
             <Button
               variant="outline"
               disabled={openUnitForSaleMutation.isPending}
-              onClick={() => setWeightProduct(null)}
+              onClick={() => {
+                setWeightProduct(null);
+                focusSearchInput();
+              }}
             >
               Cancelar
             </Button>
@@ -3645,6 +3834,7 @@ export function PosPage() {
                     dualWeightOpenPlan(weightProduct, qty, cart).status === "ok"
                   ) {
                     setWeightProduct(null);
+                    focusSearchInput();
                   }
                 }
               }}
@@ -3728,6 +3918,7 @@ export function PosPage() {
         onClose={() => {
           if (openUnitForSaleMutation.isPending) return;
           setOpenUnitPrompt(null);
+          focusSearchInput();
         }}
         title="Abrir cuarta para vender"
         description={
@@ -3741,7 +3932,10 @@ export function PosPage() {
             <Button
               variant="outline"
               disabled={openUnitForSaleMutation.isPending}
-              onClick={() => setOpenUnitPrompt(null)}
+              onClick={() => {
+                setOpenUnitPrompt(null);
+                focusSearchInput();
+              }}
             >
               Cancelar
             </Button>
