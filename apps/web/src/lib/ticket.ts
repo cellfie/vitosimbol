@@ -40,10 +40,12 @@ export function buildTicketHtml(t: TicketDto) {
       ? `<p class="muted">Interés ${money(t.surchargeAmount ?? 0)}</p>`
       : "",
     `<p><strong>Total ${money(t.total)}</strong></p>`,
-    ...t.payments.map(
-      (p) =>
-        `<p class="muted">${escapeHtml(p.method)}: ${money(p.amount)}${p.change != null ? ` · vuelto ${money(p.change)}` : ""} (${escapeHtml(p.status)})</p>`,
-    ),
+    ...t.payments.flatMap((p) => {
+      const main = `<p class="muted">${escapeHtml(p.method)}: ${money(p.amount)}${p.change != null ? ` · vuelto ${money(p.change)}` : ""} (${escapeHtml(p.status)})</p>`;
+      return p.notes
+        ? [main, `<p class="muted">${escapeHtml(p.notes)}</p>`]
+        : [main];
+    }),
     t.customMessage
       ? `<p class="muted center">${escapeHtml(t.customMessage)}</p>`
       : "",

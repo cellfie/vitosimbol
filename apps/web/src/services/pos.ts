@@ -122,6 +122,7 @@ export type SaleDto = {
     tenderedAmount: number | null;
     changeAmount: number | null;
     status: string;
+    notes?: string | null;
     paymentMethod: { id: string; code: string; name: string; isCash: boolean };
   }>;
 };
@@ -160,7 +161,13 @@ export type TicketDto = {
   discountAmount: number;
   surchargeAmount?: number;
   total: number;
-  payments: Array<{ method: string; amount: number; change: number | null; status: string }>;
+  payments: Array<{
+    method: string;
+    amount: number;
+    change: number | null;
+    status: string;
+    notes?: string | null;
+  }>;
   notes: string | null;
   footer: string;
 };

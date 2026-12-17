@@ -1643,6 +1643,7 @@ export async function buildTicket(sale: Awaited<ReturnType<typeof getSale>>) {
       amount: toNumber(p.amount),
       change: p.changeAmount != null ? toNumber(p.changeAmount) : null,
       status: p.status,
+      notes: p.notes ?? null,
     }));
 
   const addressParts = [

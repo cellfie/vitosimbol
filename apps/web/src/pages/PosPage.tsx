@@ -178,7 +178,42 @@ const DECIMAL_QTY_PRESETS = ["0,050", "0,100", "0,200", "0,500"] as const;
 const INTEGER_QTY_PRESETS = ["1", "2", "3"] as const;
 
 type FulfillmentKey = keyof typeof FULFILLMENT_STATUS_LABELS;
-type PayDraft = { code: string; amount: string; tendered: string; confirmed: boolean };
+type PayDraft = {
+  code: string;
+  amount: string;
+  tendered: string;
+  confirmed: boolean;
+  /** Solo CREDIT: % informativo (no cambia el total de la venta). */
+  cardInterestPct: string;
+};
+
+function emptyPayDraft(code = "CASH", amount = ""): PayDraft {
+  return { code, amount, tendered: "", confirmed: true, cardInterestPct: "" };
+}
+
+/** Nota persistida en el cobro: el sistema guarda `amount`, el resto es informativo para el cliente. */
+function buildCreditFinanceNote(amount: number, pctRaw: string): string | null {
+  const pct = parseQtyInput(pctRaw);
+  if (!(amount > 0) || !(pct > 0)) return null;
+  const customerTotal = roundMoney(amount * (1 + pct / 100));
+  const interest = roundMoney(customerTotal - amount);
+  const pctLabel = Number.isInteger(pct)
+    ? String(pct)
+    : pct.toLocaleString("es-AR", { maximumFractionDigits: 2 });
+  return `Tarjeta info: +${pctLabel}% ($${interest.toLocaleString("es-AR", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}) · al cliente $${customerTotal.toLocaleString("es-AR", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+function creditCustomerTotal(amount: number, pctRaw: string): number | null {
+  const pct = parseQtyInput(pctRaw);
+  if (!(amount > 0) || !(pct > 0)) return null;
+  return roundMoney(amount * (1 + pct / 100));
+}
 type Panel = "cart" | "orders" | "history";
 
 const fieldClass =
@@ -314,9 +349,7 @@ export function PosPage() {
   const [customerName, setCustomerName] = useState("");
   const [adjustmentMode, setAdjustmentMode] = useState<"discount" | "interest">("discount");
   const [adjustmentAmount, setAdjustmentAmount] = useState("");
-  const [payments, setPayments] = useState<PayDraft[]>([
-    { code: "CASH", amount: "", tendered: "", confirmed: true },
-  ]);
+  const [payments, setPayments] = useState<PayDraft[]>([emptyPayDraft()]);
   const [openingFloat, setOpeningFloat] = useState(moneyInputValue(1000));
   const [searchParams, setSearchParams] = useSearchParams();
   const pendingAddIdRef = useRef<string | null>(null);
@@ -972,7 +1005,7 @@ export function PosPage() {
       setAdjustmentAmount("");
       setSaleKind("COUNTER");
       setChannel("PICKUP");
-      setPayments([{ code: "CASH", amount: "", tendered: "", confirmed: true }]);
+      setPayments([emptyPayDraft()]);
       setMobileCartOpen(false);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["pos-catalog"] }),
@@ -1097,6 +1130,7 @@ export function PosPage() {
         amount: number;
         tendered?: number;
         confirmed: boolean;
+        notes?: string | null;
       }>;
     }) => {
       let last: Awaited<ReturnType<typeof addSalePayment>> | null = null;
@@ -1107,6 +1141,7 @@ export function PosPage() {
             amount: draft.amount,
             tenderedAmount: draft.tendered,
             confirmed: draft.confirmed,
+            notes: draft.notes ?? null,
           });
         }
       } catch (error) {
@@ -1147,14 +1182,7 @@ export function PosPage() {
         prev && prev.sale.id === res.data.id
           ? {
               sale: res.data,
-              rows: [
-                {
-                  code: first?.code ?? "CASH",
-                  amount: moneyInputValue(balance),
-                  tendered: "",
-                  confirmed: true,
-                },
-              ],
+              rows: [emptyPayDraft(first?.code ?? "CASH", moneyInputValue(balance))],
             }
           : prev,
       );
@@ -1257,14 +1285,7 @@ export function PosPage() {
     const balance = sale.balanceDue ?? 0;
     setPayModal({
       sale,
-      rows: [
-        {
-          code: first?.code ?? "CASH",
-          amount: moneyInputValue(balance),
-          tendered: "",
-          confirmed: true,
-        },
-      ],
+      rows: [emptyPayDraft(first?.code ?? "CASH", moneyInputValue(balance))],
     });
   }
 
@@ -1272,12 +1293,19 @@ export function PosPage() {
     if (!payModal) return;
     const balance = payModal.sale.balanceDue ?? 0;
     const drafts = payModal.rows
-      .map((row) => ({
-        code: row.code,
-        amount: parseMoneyInput(row.amount),
-        tendered: row.tendered.trim() ? parseMoneyInput(row.tendered) : undefined,
-        confirmed: row.confirmed,
-      }))
+      .map((row) => {
+        const amount = parseMoneyInput(row.amount);
+        return {
+          code: row.code,
+          amount,
+          tendered: row.tendered.trim() ? parseMoneyInput(row.tendered) : undefined,
+          confirmed: row.confirmed,
+          notes:
+            row.code === "CREDIT"
+              ? buildCreditFinanceNote(amount, row.cardInterestPct)
+              : null,
+        };
+      })
       .filter((row) => row.amount > 0);
     if (drafts.length === 0) {
       toast.warning("Ingresá al menos un monto mayor a 0.");
@@ -1309,14 +1337,21 @@ export function PosPage() {
     }
     const payRows = payments
       .filter((p) => parseMoneyInput(p.amount) > 0)
-      .map((p) => ({
-        paymentMethodCode: p.code,
-        amount: parseMoneyInput(p.amount),
-        tenderedAmount: p.tendered.trim()
-          ? parseMoneyInput(p.tendered)
-          : undefined,
-        confirmed: p.confirmed,
-      }));
+      .map((p) => {
+        const amount = parseMoneyInput(p.amount);
+        return {
+          paymentMethodCode: p.code,
+          amount,
+          tenderedAmount: p.tendered.trim()
+            ? parseMoneyInput(p.tendered)
+            : undefined,
+          confirmed: p.confirmed,
+          notes:
+            p.code === "CREDIT"
+              ? buildCreditFinanceNote(amount, p.cardInterestPct)
+              : null,
+        };
+      });
     const isOrder = saleKind === "ORDER";
     const paidNow = roundMoney(payRows.reduce((sum, p) => sum + p.amount, 0));
     if (!isOrder && payRows.length === 0) {
@@ -1716,12 +1751,10 @@ export function PosPage() {
                 const m = methods[0];
                 setPayments((prev) => [
                   ...prev,
-                  {
-                    code: m?.code ?? "CASH",
-                    amount: remaining > 0 ? moneyInputValue(remaining) : "",
-                    tendered: "",
-                    confirmed: true,
-                  },
+                  emptyPayDraft(
+                    m?.code ?? "CASH",
+                    remaining > 0 ? moneyInputValue(remaining) : "",
+                  ),
                 ]);
               }}
             >
@@ -1730,6 +1763,11 @@ export function PosPage() {
           </div>
           {payments.map((pay, index) => {
             const method = methods.find((m) => m.code === pay.code);
+            const payAmount = parseMoneyInput(pay.amount);
+            const customerTotal =
+              pay.code === "CREDIT"
+                ? creditCustomerTotal(payAmount, pay.cardInterestPct)
+                : null;
             return (
               <div key={index} className="space-y-1">
                 <div
@@ -1753,6 +1791,8 @@ export function PosPage() {
                                 ...row,
                                 code,
                                 confirmed: true,
+                                cardInterestPct:
+                                  code === "CREDIT" ? row.cardInterestPct : "",
                               }
                             : row,
                         ),
@@ -1811,6 +1851,52 @@ export function PosPage() {
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>
+                {pay.code === "CREDIT" && (
+                  <div className="rounded-lg border border-accent/25 bg-accent/10 px-2.5 py-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="flex min-w-[7rem] flex-1 items-center gap-1.5 text-[11px] text-muted-foreground">
+                        <span className="shrink-0">Interés %</span>
+                        <input
+                          className={cn(inputClass, "h-8 max-w-[5.5rem] tabular-nums")}
+                          inputMode="decimal"
+                          value={pay.cardInterestPct}
+                          onChange={(e) =>
+                            setPayments((prev) =>
+                              prev.map((row, i) =>
+                                i === index
+                                  ? {
+                                      ...row,
+                                      cardInterestPct: formatQtyTyping(
+                                        e.target.value,
+                                        true,
+                                        2,
+                                      ),
+                                    }
+                                  : row,
+                              ),
+                            )
+                          }
+                          placeholder="0"
+                          aria-label="Interés de tarjeta informativo"
+                        />
+                      </label>
+                      {customerTotal != null ? (
+                        <p className="text-[11px] text-foreground">
+                          Al cliente:{" "}
+                          <strong className="tabular-nums">{money(customerTotal)}</strong>
+                          <span className="text-muted-foreground">
+                            {" "}
+                            · sistema {money(payAmount)}
+                          </span>
+                        </p>
+                      ) : (
+                        <p className="text-[11px] text-muted-foreground">
+                          Opcional: solo para informar al cliente. No cambia el total.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
             );
           })}
@@ -2523,13 +2609,20 @@ export function PosPage() {
                           isVoided && "opacity-60",
                         )}
                       >
-                        <span className="min-w-0 truncate">
-                          <span className={cn(isVoided && "line-through")}>
-                            {p.paymentMethod.name}
+                        <span className="min-w-0">
+                          <span className="truncate">
+                            <span className={cn(isVoided && "line-through")}>
+                              {p.paymentMethod.name}
+                            </span>
+                            <span className="ml-1 text-[11px] text-muted-foreground">
+                              · {isVoided ? "Anulado" : p.status}
+                            </span>
                           </span>
-                          <span className="ml-1 text-[11px] text-muted-foreground">
-                            · {isVoided ? "Anulado" : p.status}
-                          </span>
+                          {p.notes ? (
+                            <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
+                              {p.notes}
+                            </span>
+                          ) : null}
                         </span>
                         <span className="flex shrink-0 items-center gap-1.5">
                           <span
@@ -3177,12 +3270,10 @@ export function PosPage() {
                           ...prev,
                           rows: [
                             ...prev.rows,
-                            {
-                              code: m?.code ?? "CASH",
-                              amount: remaining > 0 ? moneyInputValue(remaining) : "",
-                              tendered: "",
-                              confirmed: true,
-                            },
+                            emptyPayDraft(
+                              m?.code ?? "CASH",
+                              remaining > 0 ? moneyInputValue(remaining) : "",
+                            ),
                           ],
                         }
                       : prev,
@@ -3195,6 +3286,11 @@ export function PosPage() {
 
             {payModal.rows.map((pay, index) => {
               const method = methods.find((m) => m.code === pay.code);
+              const payAmount = parseMoneyInput(pay.amount);
+              const customerTotal =
+                pay.code === "CREDIT"
+                  ? creditCustomerTotal(payAmount, pay.cardInterestPct)
+                  : null;
               return (
                 <div
                   key={index}
@@ -3245,6 +3341,8 @@ export function PosPage() {
                                         ...row,
                                         code,
                                         confirmed: true,
+                                        cardInterestPct:
+                                          code === "CREDIT" ? row.cardInterestPct : "",
                                       }
                                     : row,
                                 ),
@@ -3311,6 +3409,57 @@ export function PosPage() {
                       />
                     )}
                   </div>
+                  {pay.code === "CREDIT" && (
+                    <div className="rounded-lg border border-accent/25 bg-accent/10 px-2.5 py-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="flex min-w-[8rem] flex-1 items-center gap-1.5 text-xs text-muted-foreground">
+                          <span className="shrink-0">Interés %</span>
+                          <input
+                            className={cn(fieldClass, "h-9 max-w-[6rem] tabular-nums")}
+                            inputMode="decimal"
+                            value={pay.cardInterestPct}
+                            onChange={(e) =>
+                              setPayModal((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      rows: prev.rows.map((row, i) =>
+                                        i === index
+                                          ? {
+                                              ...row,
+                                              cardInterestPct: formatQtyTyping(
+                                                e.target.value,
+                                                true,
+                                                2,
+                                              ),
+                                            }
+                                          : row,
+                                      ),
+                                    }
+                                  : prev,
+                              )
+                            }
+                            placeholder="0"
+                            aria-label="Interés de tarjeta informativo"
+                          />
+                        </label>
+                        {customerTotal != null ? (
+                          <p className="text-xs text-foreground">
+                            Al cliente:{" "}
+                            <strong className="tabular-nums">{money(customerTotal)}</strong>
+                            <span className="text-muted-foreground">
+                              {" "}
+                              · sistema {money(payAmount)}
+                            </span>
+                          </p>
+                        ) : (
+                          <p className="text-xs text-muted-foreground">
+                            Opcional: solo informativo. No cambia el total de la venta.
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -3326,12 +3475,17 @@ export function PosPage() {
                     .map((p) => (
                       <li
                         key={p.id}
-                        className="flex items-center justify-between gap-2 text-xs text-muted-foreground"
+                        className="flex items-start justify-between gap-2 text-xs text-muted-foreground"
                       >
-                        <span>
-                          {p.paymentMethod.name} · {p.status}
+                        <span className="min-w-0">
+                          <span>
+                            {p.paymentMethod.name} · {p.status}
+                          </span>
+                          {p.notes ? (
+                            <span className="mt-0.5 block leading-snug">{p.notes}</span>
+                          ) : null}
                         </span>
-                        <span className="flex items-center gap-1.5">
+                        <span className="flex shrink-0 items-center gap-1.5">
                           <span className="tabular-nums">{money(p.amount)}</span>
                           <button
                             type="button"
