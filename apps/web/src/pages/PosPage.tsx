@@ -28,6 +28,7 @@ import { Skeleton, SkeletonLines, SkeletonTableRows } from "@/components/ui/skel
 import { ApiClientError } from "@/services/api";
 import { getBrands, getCategories } from "@/services/catalog";
 import { getCustomers } from "@/services/customers";
+import { openInventoryUnit } from "@/services/inventory";
 import {
   addSalePayment,
   composeSaleWhatsapp,
@@ -211,6 +212,75 @@ function stockLabel(product: PosCatalogItem) {
   return `${product.stock} ${product.baseUnit.symbol}`;
 }
 
+function roundQty4(n: number) {
+  return Number(n.toFixed(4));
+}
+
+/** Kg por peso ya reservados en el carrito (no descontados aún del stock abierto). */
+function cartWeightReserved(cart: CartLine[], productId: string) {
+  return roundQty4(
+    cart
+      .filter((l) => l.product.id === productId && l.saleMode === "WEIGHT")
+      .reduce((sum, l) => sum + l.quantity, 0),
+  );
+}
+
+type DualWeightOpenPlan =
+  | { status: "ok" }
+  | {
+      status: "need_open";
+      units: number;
+      shortfall: number;
+      available: number;
+      openedAfter: number;
+      unitWeight: number;
+    }
+  | {
+      status: "insufficient";
+      units: number;
+      shortfall: number;
+      available: number;
+      unitWeight: number;
+    };
+
+/**
+ * Si el peso a agregar supera el stock abierto disponible (descontando el carrito),
+ * calcula cuántas cuartas hay que abrir.
+ */
+function dualWeightOpenPlan(
+  product: PosCatalogItem,
+  qtyToAdd: number,
+  cart: CartLine[],
+): DualWeightOpenPlan {
+  if (!product.dualMode || !(qtyToAdd > 0)) return { status: "ok" };
+  const unitWeight = product.unitWeight ?? 0;
+  if (!(unitWeight > 0)) return { status: "ok" };
+
+  const reserved = cartWeightReserved(cart, product.id);
+  const available = roundQty4(Math.max(0, product.openedStock - reserved));
+  if (qtyToAdd <= available + 1e-9) return { status: "ok" };
+
+  const shortfall = roundQty4(qtyToAdd - available);
+  const units = Math.max(1, Math.ceil(shortfall / unitWeight - 1e-12));
+  const openedAfter = roundQty4(available + units * unitWeight);
+  if (product.intactUnits < units) {
+    return { status: "insufficient", units, shortfall, available, unitWeight };
+  }
+  return { status: "need_open", units, shortfall, available, openedAfter, unitWeight };
+}
+
+type OpenUnitPrompt = {
+  product: PosCatalogItem;
+  quantity: number;
+  units: number;
+  shortfall: number;
+  available: number;
+  openedAfter: number;
+  unitWeight: number;
+};
+
+type AddProductOpts = Partial<CartLine> & { skipOpenCheck?: boolean };
+
 const ORDERS_PAGE_SIZE = 12;
 const HISTORY_PAGE_SIZE = 15;
 
@@ -219,6 +289,7 @@ export function PosPage() {
   const canSell = useAuthStore((s) => s.hasPermission("pos:create"));
   const canVoid = useAuthStore((s) => s.hasPermission("pos:void"));
   const canDiscount = useAuthStore((s) => s.hasPermission("pos:discount"));
+  const canOpenUnit = useAuthStore((s) => s.hasPermission("inventory:create"));
   const searchRef = useRef<HTMLInputElement>(null);
 
   const [query, setQuery] = useState("");
@@ -228,6 +299,7 @@ export function PosPage() {
   const [weightProduct, setWeightProduct] = useState<PosCatalogItem | null>(null);
   const [weightQty, setWeightQty] = useState("");
   const [dualPick, setDualPick] = useState<PosCatalogItem | null>(null);
+  const [openUnitPrompt, setOpenUnitPrompt] = useState<OpenUnitPrompt | null>(null);
   const [customizeTarget, setCustomizeTarget] = useState<{
     product: PosCatalogItem;
     lineKey?: string;
@@ -681,7 +753,7 @@ export function PosPage() {
     );
   }
 
-  function addProduct(product: PosCatalogItem, opts?: Partial<CartLine>) {
+  function addProduct(product: PosCatalogItem, opts?: AddProductOpts) {
     if (product.dualMode && !opts?.saleMode) {
       setDualPick(product);
       return;
@@ -698,6 +770,41 @@ export function PosPage() {
     const saleMode = opts?.saleMode;
     const dualUnit = product.dualMode && saleMode === "UNIT";
     const quantity = opts?.quantity ?? 1;
+
+    if (
+      product.dualMode &&
+      saleMode === "WEIGHT" &&
+      !opts?.skipOpenCheck &&
+      quantity > 0
+    ) {
+      const plan = dualWeightOpenPlan(product, quantity, cart);
+      if (plan.status === "need_open") {
+        if (!canOpenUnit) {
+          toast.error(
+            `Hay ${formatQtyDisplay(plan.available, true, 3)} ${product.baseUnit.symbol} abiertos y faltan ${formatQtyDisplay(plan.shortfall, true, 3)}. Pedí abrir ${plan.units} cuarta${plan.units === 1 ? "" : "s"} o abrila desde Stock.`,
+          );
+          return;
+        }
+        setWeightProduct(null);
+        setWeightQty("");
+        setOpenUnitPrompt({
+          product,
+          quantity,
+          units: plan.units,
+          shortfall: plan.shortfall,
+          available: plan.available,
+          openedAfter: plan.openedAfter,
+          unitWeight: plan.unitWeight,
+        });
+        return;
+      }
+      if (plan.status === "insufficient") {
+        toast.error(
+          `Stock insuficiente: abiertos ${formatQtyDisplay(plan.available, true, 3)} ${product.baseUnit.symbol} y ${product.intactUnits} cuarta${product.intactUnits === 1 ? "" : "s"}. Para ${formatQtyDisplay(quantity, true, 3)} ${product.baseUnit.symbol} hacen falta ${plan.units} cuarta${plan.units === 1 ? "" : "s"}.`,
+        );
+        return;
+      }
+    }
     const extras = opts?.extras ?? [];
     const nextExtras = extras.length ? extras : undefined;
     const itemType =
@@ -771,6 +878,8 @@ export function PosPage() {
     setBrandId("");
     setCategoryId("");
     setMobileCartOpen(true);
+    // addProduct es estable en la práctica para este deep-link de una sola vez.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shift, catalogQuery.data, catalogQuery.isPending, catalogQuery.isFetching, searchTerm]);
 
   function updateLineQty(key: string, quantity: number) {
@@ -795,6 +904,62 @@ export function PosPage() {
       toast.success("Turno de caja abierto.");
     },
   });
+
+  const openUnitForSaleMutation = useMutation({
+    mutationFn: (input: { productId: string; units: number }) =>
+      openInventoryUnit({ productId: input.productId, units: input.units }),
+  });
+
+  async function confirmOpenUnitForSale() {
+    if (!openUnitPrompt || openUnitForSaleMutation.isPending) return;
+    const prompt = openUnitPrompt;
+    try {
+      const res = await openUnitForSaleMutation.mutateAsync({
+        productId: prompt.product.id,
+        units: prompt.units,
+      });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["pos-catalog"] }),
+        queryClient.invalidateQueries({ queryKey: ["inventory-balances"] }),
+        queryClient.invalidateQueries({ queryKey: ["inventory-movements"] }),
+      ]);
+      const balance = (
+        res as {
+          data?: {
+            balance?: {
+              quantity: number;
+              intactUnits: number;
+              totalKg: number;
+            };
+          };
+        }
+      ).data?.balance;
+      const updatedProduct: PosCatalogItem = {
+        ...prompt.product,
+        openedStock: balance?.quantity ?? prompt.product.openedStock,
+        intactUnits: balance?.intactUnits ?? prompt.product.intactUnits,
+        stock: balance?.totalKg ?? prompt.product.stock,
+      };
+      setOpenUnitPrompt(null);
+      addProduct(updatedProduct, {
+        quantity: prompt.quantity,
+        itemType: "PRODUCT",
+        saleMode: "WEIGHT",
+        skipOpenCheck: true,
+      });
+      toast.success(
+        prompt.units === 1
+          ? "Cuarta abierta. Producto agregado al carrito."
+          : `${prompt.units} cuartas abiertas. Producto agregado al carrito.`,
+      );
+    } catch (error) {
+      toast.error(
+        error instanceof ApiClientError
+          ? error.message
+          : "No se pudo abrir la cuarta.",
+      );
+    }
+  }
 
   const saleMutation = useMutation({
     mutationFn: createPosSale,
@@ -3231,28 +3396,86 @@ export function PosPage() {
             >
               Vender por peso · {money(dualPick.salePrice)}/kg
             </Button>
+            {canOpenUnit && dualPick.intactUnits > 0 && (
+              <Button
+                className="h-11 w-full"
+                variant="ghost"
+                disabled={openUnitForSaleMutation.isPending}
+                onClick={() => {
+                  void (async () => {
+                    try {
+                      await openUnitForSaleMutation.mutateAsync({
+                        productId: dualPick.id,
+                        units: 1,
+                      });
+                      await Promise.all([
+                        queryClient.invalidateQueries({ queryKey: ["pos-catalog"] }),
+                        queryClient.invalidateQueries({
+                          queryKey: ["inventory-balances"],
+                        }),
+                      ]);
+                      const nextOpened = roundQty4(
+                        dualPick.openedStock + (dualPick.unitWeight ?? 0),
+                      );
+                      const updated: PosCatalogItem = {
+                        ...dualPick,
+                        intactUnits: dualPick.intactUnits - 1,
+                        openedStock: nextOpened,
+                        stock: roundQty4(
+                          nextOpened + (dualPick.intactUnits - 1) * (dualPick.unitWeight ?? 0),
+                        ),
+                      };
+                      setDualPick(updated);
+                      toast.success(
+                        `Cuarta abierta. Ahora hay ${formatQtyDisplay(nextOpened, true, 3)} ${dualPick.baseUnit.symbol} abiertos.`,
+                      );
+                    } catch (error) {
+                      toast.error(
+                        error instanceof ApiClientError
+                          ? error.message
+                          : "No se pudo abrir la cuarta.",
+                      );
+                    }
+                  })();
+                }}
+              >
+                {openUnitForSaleMutation.isPending
+                  ? "Abriendo cuarta…"
+                  : "Abrir 1 cuarta (sin vender)"}
+              </Button>
+            )}
           </div>
         )}
       </Modal>
 
       <Modal
         open={Boolean(weightProduct)}
-        onClose={() => setWeightProduct(null)}
+        onClose={() => {
+          if (openUnitForSaleMutation.isPending) return;
+          setWeightProduct(null);
+        }}
         title="Cantidad / peso"
         description={
           weightProduct
             ? `${weightProduct.name} · ${weightProduct.baseUnit.symbol}${
-                weightProduct.dualMode ? ` · abierto ${weightProduct.openedStock}` : ""
+                weightProduct.dualMode
+                  ? ` · abierto ${formatQtyDisplay(weightProduct.openedStock, true, 3)} · ${weightProduct.intactUnits} cuarta${weightProduct.intactUnits === 1 ? "" : "s"}`
+                  : ""
               }`
             : undefined
         }
         size="md"
         footer={
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <Button variant="outline" onClick={() => setWeightProduct(null)}>
+            <Button
+              variant="outline"
+              disabled={openUnitForSaleMutation.isPending}
+              onClick={() => setWeightProduct(null)}
+            >
               Cancelar
             </Button>
             <Button
+              disabled={openUnitForSaleMutation.isPending}
               onClick={() => {
                 if (!weightProduct) return;
                 const qty = parseQtyInput(weightQty);
@@ -3262,7 +3485,13 @@ export function PosPage() {
                     itemType: "PRODUCT",
                     saleMode: weightProduct.dualMode ? "WEIGHT" : undefined,
                   });
-                  setWeightProduct(null);
+                  // Si hace falta abrir cuarta, addProduct cierra este modal y abre el de confirmación.
+                  if (
+                    !weightProduct.dualMode ||
+                    dualWeightOpenPlan(weightProduct, qty, cart).status === "ok"
+                  ) {
+                    setWeightProduct(null);
+                  }
                 }
               }}
             >
@@ -3286,6 +3515,144 @@ export function PosPage() {
             />
             <p className="text-xs text-muted-foreground">
               Usá coma para decimales. Ejemplo: 0,300 {weightProduct.baseUnit.symbol} = 300 g.
+            </p>
+            {(() => {
+              if (!weightProduct.dualMode) return null;
+              const qty = parseQtyInput(weightQty);
+              if (!(qty > 0)) return null;
+              const plan = dualWeightOpenPlan(weightProduct, qty, cart);
+              const reserved = cartWeightReserved(cart, weightProduct.id);
+              if (plan.status === "ok") {
+                return reserved > 0 ? (
+                  <p className="text-xs text-muted-foreground">
+                    En el carrito ya hay {formatQtyDisplay(reserved, true, 3)}{" "}
+                    {weightProduct.baseUnit.symbol} de este producto.
+                  </p>
+                ) : null;
+              }
+              if (plan.status === "need_open") {
+                return (
+                  <div className="rounded-xl border border-accent/30 bg-accent/10 px-3 py-2.5 text-sm">
+                    <p>
+                      Abiertos disponibles:{" "}
+                      <strong>
+                        {formatQtyDisplay(plan.available, true, 3)}{" "}
+                        {weightProduct.baseUnit.symbol}
+                      </strong>
+                      . Para agregar{" "}
+                      <strong>
+                        {formatQtyDisplay(qty, true, 3)} {weightProduct.baseUnit.symbol}
+                      </strong>{" "}
+                      hay que abrir{" "}
+                      <strong>
+                        {plan.units} cuarta{plan.units === 1 ? "" : "s"}
+                      </strong>
+                      .
+                    </p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Al confirmar, el sistema pedirá abrir la cuarta y después agregará al
+                      carrito.
+                    </p>
+                  </div>
+                );
+              }
+              return (
+                <div className="rounded-xl border border-destructive/30 bg-destructive/10 px-3 py-2.5 text-sm text-destructive">
+                  No alcanza el stock: abiertos{" "}
+                  {formatQtyDisplay(plan.available, true, 3)}{" "}
+                  {weightProduct.baseUnit.symbol} y {weightProduct.intactUnits} cuarta
+                  {weightProduct.intactUnits === 1 ? "" : "s"}. Hacen falta {plan.units}.
+                </div>
+              );
+            })()}
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={Boolean(openUnitPrompt)}
+        onClose={() => {
+          if (openUnitForSaleMutation.isPending) return;
+          setOpenUnitPrompt(null);
+        }}
+        title="Abrir cuarta para vender"
+        description={
+          openUnitPrompt
+            ? `${openUnitPrompt.product.name} · ${formatQtyDisplay(openUnitPrompt.unitWeight, true, 3)} ${openUnitPrompt.product.baseUnit.symbol} por cuarta`
+            : undefined
+        }
+        size="md"
+        footer={
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <Button
+              variant="outline"
+              disabled={openUnitForSaleMutation.isPending}
+              onClick={() => setOpenUnitPrompt(null)}
+            >
+              Cancelar
+            </Button>
+            <Button
+              disabled={openUnitForSaleMutation.isPending}
+              onClick={() => void confirmOpenUnitForSale()}
+            >
+              {openUnitForSaleMutation.isPending
+                ? "Abriendo…"
+                : openUnitPrompt && openUnitPrompt.units > 1
+                  ? `Abrir ${openUnitPrompt.units} cuartas y agregar`
+                  : "Abrir cuarta y agregar"}
+            </Button>
+          </div>
+        }
+      >
+        {openUnitPrompt && (
+          <div className="space-y-3 text-sm">
+            <p>
+              Hay{" "}
+              <strong>
+                {formatQtyDisplay(openUnitPrompt.available, true, 3)}{" "}
+                {openUnitPrompt.product.baseUnit.symbol}
+              </strong>{" "}
+              abiertos disponibles
+              {cartWeightReserved(cart, openUnitPrompt.product.id) > 0
+                ? " (descontando lo ya cargado en el carrito)"
+                : ""}
+              , y querés agregar{" "}
+              <strong>
+                {formatQtyDisplay(openUnitPrompt.quantity, true, 3)}{" "}
+                {openUnitPrompt.product.baseUnit.symbol}
+              </strong>
+              .
+            </p>
+            <div className="rounded-xl border border-border bg-muted/40 px-3 py-2.5">
+              <p className="text-muted-foreground">Al confirmar se va a</p>
+              <ul className="mt-1.5 list-disc space-y-1 pl-5">
+                <li>
+                  Abrir{" "}
+                  <strong>
+                    {openUnitPrompt.units} cuarta
+                    {openUnitPrompt.units === 1 ? "" : "s"}
+                  </strong>{" "}
+                  (+
+                  {formatQtyDisplay(
+                    openUnitPrompt.units * openUnitPrompt.unitWeight,
+                    true,
+                    3,
+                  )}{" "}
+                  {openUnitPrompt.product.baseUnit.symbol})
+                </li>
+                <li>
+                  Agregar al carrito{" "}
+                  <strong>
+                    {formatQtyDisplay(openUnitPrompt.quantity, true, 3)}{" "}
+                    {openUnitPrompt.product.baseUnit.symbol}
+                  </strong>
+                </li>
+              </ul>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Con eso alcanza para agregar{" "}
+              {formatQtyDisplay(openUnitPrompt.quantity, true, 3)}{" "}
+              {openUnitPrompt.product.baseUnit.symbol} al carrito.
             </p>
           </div>
         )}
