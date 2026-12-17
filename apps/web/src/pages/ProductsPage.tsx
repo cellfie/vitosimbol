@@ -100,6 +100,19 @@ function qtyToForm(value: number, allowsDecimal: boolean, maxDecimals = 4) {
   return formatQtyDisplay(value, allowsDecimal, maxDecimals);
 }
 
+function roundQty(n: number, decimals = 4) {
+  return Number(n.toFixed(decimals));
+}
+
+/** Stock actual sobre el que opera el ajuste (unidades intactas o cantidad abierta). */
+function currentStockForAdjustment(
+  balance: InventoryBalanceDto | undefined,
+  asIntactUnits: boolean,
+) {
+  if (!balance) return 0;
+  return asIntactUnits ? balance.intactUnits : balance.quantity;
+}
+
 function DetailSection({
   title,
   children,
@@ -502,9 +515,15 @@ export function ProductsSection() {
   const adjustmentMutation = useMutation({
     mutationFn: createInventoryAdjustment,
     onSuccess: async () => {
-      resetMovementForm(movementProduct);
       setMovementsPage(1);
       await invalidateStock();
+      setMovementForm((f) => ({
+        ...f,
+        reason: "",
+        expiresAt: "",
+        allowNegative: false,
+      }));
+      toast.success("Ajuste aplicado. El stock quedó en la cantidad indicada.");
     },
   });
   const wasteMutation = useMutation({
@@ -613,28 +632,44 @@ export function ProductsSection() {
       ? 3
       : 4;
   const movementQtyPlaceholder = movementAsUnits
-    ? movementMode === "adjustment"
-      ? "Ej. 4 o -2"
-      : "Ej. 10"
+    ? "Ej. 10"
     : movementQtyAllowsDecimal
-      ? movementMode === "adjustment"
-        ? movementQtyMaxDecimals === 3
-          ? "Ej. 0,250 o -0,100"
-          : "Ej. 1,5 o -0,5"
-        : movementQtyMaxDecimals === 3
-          ? "Ej. 0,250"
-          : "Ej. 1,5"
-      : movementMode === "adjustment"
-        ? "Ej. 4 o -2"
-        : "Ej. 10";
+      ? movementQtyMaxDecimals === 3
+        ? "Ej. 0,250"
+        : "Ej. 1,5"
+      : "Ej. 10";
   const movementQtyParsed =
     movementMode === "adjustment"
       ? parseQtyInput(movementForm.quantityChange)
       : parseQtyInput(movementForm.quantity);
+  const movementCurrentStock = currentStockForAdjustment(
+    movementBalance,
+    movementAsUnits,
+  );
+  const movementAdjustmentDelta =
+    movementMode === "adjustment"
+      ? movementAsUnits
+        ? Math.round(movementQtyParsed) - Math.round(movementCurrentStock)
+        : roundQty(movementQtyParsed - movementCurrentStock, 4)
+      : 0;
   const movementPreviewKg =
     movementProduct?.dualMode && movementAsUnits && movementUnitWeight > 0
       ? Math.abs(movementQtyParsed) * movementUnitWeight
       : null;
+
+  function adjustmentPrefill(
+    product: ProductDto,
+    balance: InventoryBalanceDto | undefined,
+    asIntactUnits: boolean,
+  ) {
+    const current = currentStockForAdjustment(balance, asIntactUnits);
+    if (asIntactUnits) return qtyToForm(current, false, 0);
+    const symbol = product.dualMode ? "kg" : product.baseUnit.symbol;
+    const allowsDecimal =
+      product.dualMode || unitAllowsDecimal(symbol, product.baseUnitId);
+    const maxDecimals = symbol.toLowerCase() === "kg" ? 3 : 4;
+    return qtyToForm(current, allowsDecimal, maxDecimals);
+  }
 
   function openProductModal() {
     setEditingProductId(null);
@@ -713,10 +748,19 @@ export function ProductsSection() {
       : canAuthorizeInventory
         ? "adjustment"
         : "entry";
+    const asIntactUnits = Boolean(product.dualMode);
+    const balance = balancesByProduct.get(product.id);
     setMovementProduct(product);
     setMovementMode(defaultMode);
     setMovementsPage(1);
     resetMovementForm(product);
+    if (defaultMode === "adjustment") {
+      setMovementForm((f) => ({
+        ...f,
+        asIntactUnits,
+        quantityChange: adjustmentPrefill(product, balance, asIntactUnits),
+      }));
+    }
     entryMutation.reset();
     adjustmentMutation.reset();
     wasteMutation.reset();
@@ -758,14 +802,25 @@ export function ProductsSection() {
       });
     }
     if (movementMode === "adjustment") {
-      const quantityChange = parseQtyInput(movementForm.quantityChange);
-      if (quantityChange === 0) return;
-      if (asIntactUnits && !Number.isInteger(quantityChange)) return;
+      const target = parseQtyInput(movementForm.quantityChange);
+      if (target < 0) {
+        toast.error("La cantidad final no puede ser negativa.");
+        return;
+      }
+      if (asIntactUnits && !Number.isInteger(target)) return;
+      const current = currentStockForAdjustment(movementBalance, asIntactUnits);
+      const quantityChange = asIntactUnits
+        ? Math.round(target) - Math.round(current)
+        : roundQty(target - current, 4);
+      if (quantityChange === 0) {
+        toast.info("El stock ya coincide con esa cantidad.");
+        return;
+      }
       adjustmentMutation.mutate({
         productId: movementProduct.id,
         quantityChange,
         reason: movementForm.reason,
-        allowNegative: movementForm.allowNegative,
+        allowNegative: false,
         unitCost: movementForm.unitCost
           ? parseMoneyInput(movementForm.unitCost)
           : undefined,
@@ -2535,12 +2590,17 @@ export function ProductsSection() {
                           : "text-muted-foreground hover:text-foreground",
                       )}
                       onClick={() => {
+                        const asIntactUnits = Boolean(movementProduct.dualMode);
                         setMovementMode("adjustment");
                         setMovementForm((f) => ({
                           ...f,
-                          asIntactUnits: Boolean(movementProduct.dualMode),
+                          asIntactUnits,
                           quantity: "",
-                          quantityChange: "",
+                          quantityChange: adjustmentPrefill(
+                            movementProduct,
+                            balancesByProduct.get(movementProduct.id),
+                            asIntactUnits,
+                          ),
                         }));
                       }}
                     >
@@ -2594,7 +2654,14 @@ export function ProductsSection() {
                             ...f,
                             asIntactUnits: true,
                             quantity: "",
-                            quantityChange: "",
+                            quantityChange:
+                              movementMode === "adjustment"
+                                ? adjustmentPrefill(
+                                    movementProduct,
+                                    balancesByProduct.get(movementProduct.id),
+                                    true,
+                                  )
+                                : "",
                             expiresAt: "",
                           }))
                         }
@@ -2614,7 +2681,14 @@ export function ProductsSection() {
                             ...f,
                             asIntactUnits: false,
                             quantity: "",
-                            quantityChange: "",
+                            quantityChange:
+                              movementMode === "adjustment"
+                                ? adjustmentPrefill(
+                                    movementProduct,
+                                    balancesByProduct.get(movementProduct.id),
+                                    false,
+                                  )
+                                : "",
                           }))
                         }
                       >
@@ -2622,9 +2696,13 @@ export function ProductsSection() {
                       </button>
                     </div>
                     <p className="text-xs text-muted-foreground">
-                      {movementAsUnits
-                        ? "Suma o resta cuartas cerradas. Lo habitual al recibir mercadería."
-                        : "Suma o resta kilos ya abiertos (porción suelta). Poco frecuente."}
+                      {movementMode === "adjustment"
+                        ? movementAsUnits
+                          ? "Indicá cuántas cuartas cerradas deberían quedar en stock."
+                          : "Indicá cuántos kilos abiertos deberían quedar en stock."
+                        : movementAsUnits
+                          ? "Suma cuartas cerradas. Lo habitual al recibir mercadería."
+                          : "Suma kilos ya abiertos (porción suelta). Poco frecuente."}
                     </p>
                   </div>
                 )}
@@ -2632,30 +2710,29 @@ export function ProductsSection() {
                 {movementMode === "adjustment" ? (
                   <label className="block space-y-1.5 text-sm">
                     <span className="text-muted-foreground">
-                      Cambio (+/−) en{" "}
-                      {movementAsUnits ? "unidades" : movementQtySymbol} *
+                      Stock real ({movementAsUnits ? "unidades" : movementQtySymbol}) *
                     </span>
                     <input
                       className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm shadow-sm outline-none focus:border-primary/40 focus:ring-2 focus:ring-primary/15"
                       inputMode={movementQtyAllowsDecimal ? "decimal" : "numeric"}
                       required
                       value={movementForm.quantityChange}
-                      onChange={(e) => {
-                        const raw = e.target.value;
-                        const allowMinus = raw.trim().startsWith("-");
-                        const body = allowMinus ? raw.replace(/^-/, "") : raw;
-                        const formatted = formatQtyTyping(
-                          body,
-                          movementQtyAllowsDecimal,
-                          movementQtyMaxDecimals,
-                        );
+                      onChange={(e) =>
                         setMovementForm((f) => ({
                           ...f,
-                          quantityChange: allowMinus ? `-${formatted}` : formatted,
-                        }));
-                      }}
+                          quantityChange: formatQtyTyping(
+                            e.target.value,
+                            movementQtyAllowsDecimal,
+                            movementQtyMaxDecimals,
+                          ),
+                        }))
+                      }
                       placeholder={movementQtyPlaceholder}
                     />
+                    <span className="text-xs text-muted-foreground">
+                      Escribí la cantidad final que debería haber. El sistema calcula la
+                      diferencia sola.
+                    </span>
                   </label>
                 ) : (
                   <label className="block space-y-1.5 text-sm">
@@ -2763,12 +2840,68 @@ export function ProductsSection() {
                     placeholder={
                       movementMode === "entry"
                         ? "Ej. Compra proveedor / reposición"
-                        : "Ej. Corrección de inventario"
+                        : movementMode === "adjustment"
+                          ? "Ej. Conteo físico / corrección de inventario"
+                          : "Ej. Producto dañado / vencido"
                     }
                   />
                 </label>
 
-                {movementProduct.dualMode &&
+                {movementMode === "adjustment" &&
+                  movementForm.quantityChange.trim() !== "" &&
+                  Number.isFinite(movementQtyParsed) && (
+                    <div className="rounded-xl border border-accent/25 bg-accent/10 px-3 py-2.5 text-sm sm:col-span-2">
+                      {movementAsUnits && movementPreviewKg != null ? (
+                        <p>
+                          {movementQtyParsed} unidad
+                          {movementQtyParsed === 1 ? "" : "es"} intacta
+                          {movementQtyParsed === 1 ? "" : "s"} ={" "}
+                          <strong>
+                            {formatQtyDisplay(movementPreviewKg, true, 3)} kg
+                          </strong>
+                        </p>
+                      ) : null}
+                      <p className={movementAsUnits && movementPreviewKg != null ? "mt-1" : undefined}>
+                        Stock actual:{" "}
+                        <strong>
+                          {formatQtyDisplay(
+                            movementCurrentStock,
+                            !movementAsUnits && movementQtyAllowsDecimal,
+                            movementQtyMaxDecimals,
+                          )}{" "}
+                          {movementAsUnits ? "u" : movementQtySymbol}
+                        </strong>
+                        {" → "}
+                        quedará{" "}
+                        <strong>
+                          {formatQtyDisplay(
+                            movementQtyParsed,
+                            !movementAsUnits && movementQtyAllowsDecimal,
+                            movementQtyMaxDecimals,
+                          )}{" "}
+                          {movementAsUnits ? "u" : movementQtySymbol}
+                        </strong>
+                        {movementAdjustmentDelta !== 0 ? (
+                          <>
+                            {" "}
+                            (diferencia{" "}
+                            {movementAdjustmentDelta > 0 ? "+" : ""}
+                            {formatQtyDisplay(
+                              movementAdjustmentDelta,
+                              !movementAsUnits && movementQtyAllowsDecimal,
+                              movementQtyMaxDecimals,
+                            )}
+                            )
+                          </>
+                        ) : (
+                          <> (sin cambios)</>
+                        )}
+                      </p>
+                    </div>
+                  )}
+
+                {movementMode === "entry" &&
+                  movementProduct.dualMode &&
                   movementQtyParsed !== 0 &&
                   Number.isFinite(movementQtyParsed) && (
                     <div className="rounded-xl border border-accent/25 bg-accent/10 px-3 py-2.5 text-sm sm:col-span-2">
@@ -2782,11 +2915,8 @@ export function ProductsSection() {
                         </p>
                       ) : (
                         <p>
-                          Movimiento en kilos abiertos:{" "}
+                          Entrada en kilos abiertos:{" "}
                           <strong>
-                            {movementMode === "adjustment" && movementQtyParsed > 0
-                              ? "+"
-                              : ""}
                             {formatQtyDisplay(Math.abs(movementQtyParsed), true, 3)} kg
                           </strong>
                         </p>
@@ -2795,25 +2925,21 @@ export function ProductsSection() {
                         <p className="mt-1 text-xs text-muted-foreground">
                           Stock actual: {movementBalance.intactUnits} u ·{" "}
                           {formatQtyDisplay(movementBalance.quantity, true, 3)} kg
-                          {movementMode === "entry" && movementAsUnits
+                          {movementAsUnits
                             ? ` → quedaría ${
                                 movementBalance.intactUnits + movementQtyParsed
                               } u`
-                            : null}
-                          {movementMode === "entry" && !movementAsUnits
-                            ? ` → abierto ${formatQtyDisplay(
+                            : ` → abierto ${formatQtyDisplay(
                                 movementBalance.quantity + movementQtyParsed,
                                 true,
                                 3,
-                              )} kg`
-                            : null}
+                              )} kg`}
                         </p>
                       )}
                     </div>
                   )}
 
-                {(movementMode === "adjustment" || movementMode === "waste") &&
-                  canAuthorizeInventory && (
+                {movementMode === "waste" && canAuthorizeInventory && (
                     <label className="flex items-center gap-2 text-sm sm:col-span-2">
                       <input
                         type="checkbox"
